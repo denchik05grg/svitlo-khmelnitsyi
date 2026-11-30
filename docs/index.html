@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Графік світла · Хмельниччина</title>
+  <meta name="description" content="Графік погодинних відключень електроенергії на Хмельниччині: статус вашої підчерги зараз і попередження перед відключенням. Дані з hoe.com.ua.">
+  <meta name="theme-color" content="#f3f5f8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1622" media="(prefers-color-scheme: dark)">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner wrap">
+      <div class="brand">
+        <img src="icons/icon.svg" alt="" width="32" height="32">
+        <div><strong>Графік світла</strong><span>Хмельниччина</span></div>
+      </div>
+      <div class="top-actions">
+        <button id="install" class="btn small" type="button" hidden>Встановити</button>
+        <button id="refresh" class="icon-btn" type="button" aria-label="Оновити графік" title="Оновити графік">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 4a8 8 0 0 1 7.75 6h-2.1A6 6 0 1 0 18 14h2.07A8 8 0 1 1 12 4Zm5.6 1.4L20 3v6h-6l2.2-2.2 1.4-1.4Z"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div id="banner" class="banner" hidden></div>
+
+    <section class="card" aria-labelledby="pick-title">
+      <h2 id="pick-title">Моя підчерга</h2>
+      <div id="chips" class="chips" role="group" aria-label="Підчерги"></div>
+      <p class="hint">Не знаєте свою підчергу? <a href="https://hoe.com.ua/shutdown/queue" target="_blank" rel="noopener">Знайдіть її за адресою на hoe.com.ua</a>.</p>
+    </section>
+
+    <section id="status" class="status-list" aria-live="polite"></section>
+
+    <section class="card" aria-labelledby="day-title">
+      <div class="card-head">
+        <h2 id="day-title">Графік</h2>
+        <div id="tabs" class="segmented" role="tablist" aria-label="День"></div>
+      </div>
+      <div id="day"></div>
+    </section>
+
+    <section class="card" aria-labelledby="all-title">
+      <h2 id="all-title">Усі підчерги</h2>
+      <div id="all"></div>
+    </section>
+
+    <section class="card" aria-labelledby="notify-title">
+      <h2 id="notify-title">Сповіщення</h2>
+      <div id="notify"></div>
+    </section>
+  </main>
+
+  <footer class="wrap footer">
+    <p id="updated">Завантаження графіка…</p>
+    <p>Дані: <a href="https://hoe.com.ua/page/pogodinni-vidkljuchennja" target="_blank" rel="noopener">hoe.com.ua</a>.
+      Неофіційний застосунок, не повʼязаний з АТ «Хмельницькобленерго». Графік ГПВ — прогноз і може змінюватися;
+      аварійні відключення (ГАВ) вводять без попередження.</p>
+  </footer>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

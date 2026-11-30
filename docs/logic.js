@@ -1,0 +1,208 @@
+// Логіка без DOM: час за Києвом, інтервали відключень, статуси, сповіщення.
+// Використовується в app.js; можна тестувати в Node.
+
+export const SUBQUEUES = ['1.1', '1.2', '2.1', '2.2', '3.1', '3.2', '4.1', '4.2', '5.1', '5.2', '6.1', '6.2'];
+export const POWER_ON_LEAD_MIN = 5;
+const MIN = 60_000;
+const DAY = 86_400_000;
+
+// Старі браузери знають лише давню назву часового поясу
+const TZ = (() => {
+  try { new Intl.DateTimeFormat('en', { timeZone: 'Europe/Kyiv' }); return 'Europe/Kyiv'; }
+  catch { return 'Europe/Kiev'; }
+})();
+
+const partsFormat = new Intl.DateTimeFormat('en-GB', {
+  timeZone: TZ, hourCycle: 'h23',
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+});
+
+export const pad = (n) => String(n).padStart(2, '0');
+
+function kyivParts(ms) {
+  const p = {};
+  for (const { type, value } of partsFormat.formatToParts(new Date(ms))) p[type] = Number(value);
+  return p;
+}
+
+function offsetMs(ms) {
+  const p = kyivParts(ms);
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
+}
+
+/** Момент часу (мс) для київського «дата + хвилини від початку доби». */
+export function kyivTime(isoDate, minutes) {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const wall = Date.UTC(y, m - 1, d, 0, minutes);
+  let t = wall - offsetMs(wall);
+  t = wall - offsetMs(t); // друге наближення — коректно поруч із переходом на літній/зимовий час
+  return t;
+}
+
+/** Київська дата 'YYYY-MM-DD' для моменту часу. */
+export function kyivDate(ms) {
+  const p = kyivParts(ms);
+  return `${p.year}-${pad(p.month)}-${pad(p.day)}`;
+}
+
+export function kyivHM(ms) {
+  const p = kyivParts(ms);
+  return `${pad(p.hour)}:${pad(p.minute)}`;
+}
+
+export function kyivMinutes(ms) {
+  const p = kyivParts(ms);
+  return p.hour * 60 + p.minute;
+}
+
+export function addDays(isoDate, n) {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+}
+
+// ---------------------------------------------------------------- форматування
+
+export function fmtMin(m) {
+  if (m === 1440) return '24:00';
+  const x = ((m % 1440) + 1440) % 1440;
+  return `${pad(Math.floor(x / 60))}:${pad(x % 60)}`;
+}
+
+export const fmtInterval = ([s, e]) => `${fmtMin(s)}–${fmtMin(e)}`;
+
+export function fmtDuration(min) {
+  const h = Math.floor(min / 60), m = min % 60;
+  if (!h) return `${m} хв`;
+  return m ? `${h} год ${m} хв` : `${h} год`;
+}
+
+const WEEKDAYS = ['неділя', 'понеділок', 'вівторок', 'середа', 'четвер', 'пʼятниця', 'субота'];
+const WEEKDAYS_SHORT = ['нд', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+
+function weekdayIndex(isoDate) {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+}
+
+export function fmtDay(isoDate, { capital = true } = {}) {
+  const wd = WEEKDAYS[weekdayIndex(isoDate)];
+  const [, m, d] = isoDate.split('-');
+  return `${capital ? wd[0].toUpperCase() + wd.slice(1) : wd}, ${d}.${m}`;
+}
+
+export function fmtDayShort(isoDate) {
+  const [, m, d] = isoDate.split('-');
+  return `${WEEKDAYS_SHORT[weekdayIndex(isoDate)]} ${d}.${m}`;
+}
+
+const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / DAY);
+
+/** «о 14:00» / «завтра о 06:00» / «о 24:00» відносно моменту ref. */
+export function when(ms, refMs) {
+  const diff = daysBetween(kyivDate(refMs), kyivDate(ms));
+  const hm = kyivHM(ms);
+  if (diff === 0) return `о ${hm}`;
+  if (diff === 1 && hm === '00:00') return 'о 24:00';
+  if (diff === 1) return `завтра о ${hm}`;
+  return `${fmtDayShort(kyivDate(ms))} о ${hm}`;
+}
+
+export function fmtIn(ms, nowMs) {
+  return `через ${fmtDuration(Math.max(1, Math.ceil((ms - nowMs) / MIN)))}`;
+}
+
+// ---------------------------------------------------------------- графік
+
+export const getDay = (data, isoDate) => data?.days?.find((d) => d.date === isoDate) ?? null;
+
+export const totalMinutes = (intervals) => intervals.reduce((sum, [s, e]) => sum + (e - s), 0);
+
+/** Усі відключення підчерги як [початок, кінець] у мс; сусідні (через північ) зливаються. */
+export function mergedOutages(data, sq) {
+  const items = [];
+  for (const day of data?.days ?? []) {
+    for (const [s, e] of day.queues?.[sq] ?? []) items.push([kyivTime(day.date, s), kyivTime(day.date, e)]);
+  }
+  items.sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const [s, e] of items) {
+    const last = merged[merged.length - 1];
+    if (last && s <= last[1]) last[1] = Math.max(last[1], e);
+    else merged.push([s, e]);
+  }
+  return merged;
+}
+
+/**
+ * Стан підчерги зараз:
+ *   {kind:'off', until}         — світла немає до until
+ *   {kind:'on', next, nextEnd}  — світло є, наступне відключення next (або null)
+ *   {kind:'text', text}         — на сьогодні є лише текстове повідомлення без підчерг
+ *   {kind:'unknown'}            — графіка на сьогодні немає
+ */
+export function statusAt(data, sq, nowMs) {
+  const today = getDay(data, kyivDate(nowMs));
+  if (!today) return { kind: 'unknown' };
+  if (!Object.keys(today.queues ?? {}).length) return { kind: 'text', text: today.text };
+  for (const [s, e] of mergedOutages(data, sq)) {
+    if (s <= nowMs && nowMs < e) return { kind: 'off', until: e };
+    if (s > nowMs) return { kind: 'on', next: s, nextEnd: e };
+  }
+  return { kind: 'on', next: null };
+}
+
+/** Сповіщення, які треба показати зараз: попередження перед відключенням і (за бажанням) про увімкнення. */
+export function dueNotifications(data, subqueues, { leadMin = 30, notifyOn = false } = {}, nowMs = Date.now()) {
+  const result = [];
+  for (const sq of subqueues) {
+    for (const [s, e] of mergedOutages(data, sq)) {
+      if (leadMin > 0 && s - leadMin * MIN <= nowMs && nowMs < s) {
+        result.push({
+          key: `warn:${sq}:${s}`,
+          title: `⚠️ Підчерга ${sq}: ${fmtIn(s, nowMs)} відключення`,
+          body: `Без світла з ${kyivHM(s)} до ${when(e, s).replace(/^о /, '')}`,
+        });
+      }
+      if (notifyOn && e - POWER_ON_LEAD_MIN * MIN <= nowMs && nowMs < e) {
+        result.push({
+          key: `on:${sq}:${e}`,
+          title: `🟢 Підчерга ${sq}: світло зʼявиться ${when(e, nowMs)}`,
+          body: 'За графіком погодинних відключень',
+        });
+      }
+    }
+  }
+  return result;
+}
+
+const dayHash = (day, sq) => JSON.stringify(Object.keys(day.queues ?? {}).length ? day.queues[sq] ?? null : day.text);
+
+/**
+ * Порівнює графік із попередньо баченим (prev — результат минулого виклику або null при першому запуску).
+ * Повертає нові відбитки та повідомлення: опубліковано графік на нову дату / змінено графік.
+ */
+export function scheduleChanges(prev, data, subqueues, todayIso) {
+  const hashes = {};
+  const changes = [];
+  const prevDates = new Set(Object.keys(prev ?? {}).map((k) => k.split('|')[0]));
+  for (const day of data?.days ?? []) {
+    if (day.date < todayIso) continue;
+    const changed = [];
+    for (const sq of subqueues) {
+      const key = `${day.date}|${sq}`;
+      hashes[key] = dayHash(day, sq);
+      if (prev && key in prev && prev[key] !== hashes[key]) changed.push(sq);
+    }
+    if (prev && subqueues.length && !prevDates.has(day.date)) changes.push({ kind: 'new', date: day.date, subqueues });
+    else if (changed.length) changes.push({ kind: 'changed', date: day.date, subqueues: changed });
+  }
+  return { hashes, changes };
+}
+
+/** Короткий опис графіка підчерг на день для тексту сповіщення. */
+export function describeDay(day, subqueues) {
+  if (!Object.keys(day.queues ?? {}).length) return day.text;
+  return subqueues
+    .map((sq) => `${sq}: ${(day.queues[sq] ?? []).map(fmtInterval).join(', ') || 'без відключень'}`)
+    .join('\n');
+}

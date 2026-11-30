@@ -1,0 +1,77 @@
+# Кожні 10 хвилин забирає графік із hoe.com.ua, зберігає зміни в репозиторій
+# і публікує веб-застосунок (папка docs/) на GitHub Pages.
+name: Оновлення графіка
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"   # GitHub може запускати із затримкою в кілька хвилин
+  workflow_dispatch:          # кнопка «Run workflow» на вкладці Actions
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "hoe.py"
+      - "scripts/**"
+      - ".github/workflows/update-schedule.yml"
+
+permissions:
+  contents: write   # щоб закомітити оновлений графік
+  pages: write      # щоб опублікувати сайт
+  id-token: write
+
+concurrency:
+  group: update-schedule
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      deploy: ${{ steps.commit.outputs.changed == 'true' || github.event_name != 'schedule' }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Встановити залежності
+        run: pip install httpx
+
+      - name: Завантажити графік
+        run: python scripts/update_schedule.py
+
+      - name: Закомітити зміни
+        id: commit
+        run: |
+          if git diff --quiet -- docs && [ -z "$(git ls-files --others --exclude-standard docs)" ]; then
+            echo "Графік не змінився"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs
+          git commit -m "Оновлення графіка ГПВ"
+          git pull --rebase
+          git push
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Підготувати сайт
+        if: steps.commit.outputs.changed == 'true' || github.event_name != 'schedule'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: docs
+
+  deploy:
+    needs: update
+    if: needs.update.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Опублікувати на GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
