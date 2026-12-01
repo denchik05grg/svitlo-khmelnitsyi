@@ -12,6 +12,7 @@ on:
       - "docs/**"
       - "hoe.py"
       - "scripts/**"
+      - "tests/**"
       - ".github/workflows/update-schedule.yml"
 
 permissions:
@@ -38,6 +39,9 @@ jobs:
 
       - name: Встановити залежності
         run: pip install httpx
+
+      - name: Перевірити парсер
+        run: python tests/test_hoe.py
 
       - name: Завантажити графік
         run: python scripts/update_schedule.py

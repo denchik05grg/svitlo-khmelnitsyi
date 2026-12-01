@@ -35,6 +35,8 @@ _DATE_NUM = re.compile(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b")
 _DATE_WORD = re.compile(r"\b(\d{1,2})\s+(" + "|".join(MONTHS) + r")(?:\s+(\d{4}))?", re.IGNORECASE)
 _SUBQ_LINE = re.compile(r"^\s*Підчерга\s+(\d)\s*\.\s*(\d)\s*[–—:-]?\s*(.*)$", re.IGNORECASE)
 _RANGE = re.compile(r"(\d{1,2})[:.](\d{2})\s*[–—-]\s*(\d{1,2})[:.](\d{2})")
+# Блок «Додаткові години відсутності електроенергії» доповнює основний графік на ту саму дату
+_EXTRA_HOURS = re.compile(r"додатков\w*\s+годин", re.IGNORECASE)
 
 
 @dataclass
@@ -102,34 +104,64 @@ def parse_intervals(text: str) -> list[Interval]:
     return sorted(result)
 
 
-def parse_schedule(page: str, today: date | None = None) -> dict[date, DaySchedule]:
-    """Повертає графіки з сторінки ГПВ: {дата: DaySchedule}. Новіші блоки на сайті йдуть першими."""
-    today = today or date.today()
-    result: dict[date, DaySchedule] = {}
-    current: DaySchedule | None = None
-    block_lines: list[str] = []
+def merge_intervals(items: list[Interval]) -> list[Interval]:
+    merged: list[Interval] = []
+    for start, end in sorted(items):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
 
-    def flush() -> None:
-        if current is not None and current.day not in result:
-            current.text = "\n".join(block_lines)
-            result[current.day] = current
 
+def _split_blocks(page: str, today: date) -> list[tuple[DaySchedule, list[str]]]:
+    """Ділить сторінку на блоки «дата + підчерги» у порядку на сайті (новіші зверху)."""
+    blocks: list[tuple[DaySchedule, list[str]]] = []
     for line in _html_to_lines(_main_content(page)):
         sq = _SUBQ_LINE.match(line)
         if sq:
-            if current is not None:
-                name = f"{sq.group(1)}.{sq.group(2)}"
-                current.queues.setdefault(name, parse_intervals(sq.group(3)))
-                block_lines.append(line)
+            if blocks:
+                block, lines = blocks[-1]
+                block.queues.setdefault(f"{sq.group(1)}.{sq.group(2)}", parse_intervals(sq.group(3)))
+                lines.append(line)
             continue
         found = _find_date(line, today)
         if found is not None:
-            flush()
-            current = DaySchedule(day=found, queues={}, text="")
-            block_lines = [line]
-        elif current is not None:
-            block_lines.append(line)
-    flush()
+            blocks.append((DaySchedule(day=found, queues={}, text=""), [line]))
+        elif blocks:
+            blocks[-1][1].append(line)
+    return blocks
+
+
+def parse_schedule(page: str, today: date | None = None) -> dict[date, DaySchedule]:
+    """Повертає графіки з сторінки ГПВ: {дата: DaySchedule}.
+
+    На одну дату на сайті буває кілька блоків (новіші зверху):
+      * блок «Додаткові години відсутності електроенергії» додає інтервали до основного графіка;
+      * інший блок задає графік підчерг; якщо підчерга згадана в кількох таких блоках, діє найновіший.
+    """
+    today = today or date.today()
+    combined: dict[date, dict] = {}
+    for block, lines in _split_blocks(page, today):
+        text = "\n".join(lines)
+        acc = combined.setdefault(block.day, {"base": {}, "extra": {}, "texts": []})
+        acc["texts"].append(text)
+        if _EXTRA_HOURS.search(text):
+            for sq, intervals in block.queues.items():
+                acc["extra"].setdefault(sq, []).extend(intervals)
+        else:
+            for sq, intervals in block.queues.items():
+                acc["base"].setdefault(sq, intervals)
+
+    result: dict[date, DaySchedule] = {}
+    for day, acc in combined.items():
+        base, extra = acc["base"], acc["extra"]
+        queues = {
+            sq: merge_intervals(base.get(sq, []) + extra.get(sq, []))
+            for sq in SUBQUEUES
+            if sq in base or sq in extra
+        }
+        result[day] = DaySchedule(day=day, queues=queues, text="\n\n".join(acc["texts"]))
     return result
 
 
@@ -138,14 +170,7 @@ def merged_outages(schedules: dict[date, DaySchedule], sq: str, tz: tzinfo) -> l
     def at(day: date, minutes: int) -> datetime:
         return datetime.combine(day, time(0), tz) + timedelta(minutes=minutes)
 
-    items = sorted((at(day, s), at(day, e)) for day, sched in schedules.items() for s, e in sched.queues.get(sq, []))
-    merged: list[tuple[datetime, datetime]] = []
-    for start, end in items:
-        if merged and start <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
-        else:
-            merged.append((start, end))
-    return merged
+    return merge_intervals([(at(day, s), at(day, e)) for day, sched in schedules.items() for s, e in sched.queues.get(sq, [])])
 
 
 def _parse_address_result(page: str) -> tuple[list[str], list[str], str]:
