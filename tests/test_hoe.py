@@ -2,13 +2,16 @@
 
 Запуск:  python tests/test_hoe.py      (або pytest, якщо встановлено)
 """
+import json
 import sys
 from datetime import date
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
 
 from hoe import SUBQUEUES, parse_schedule  # noqa: E402
+from update_schedule import days_payload  # noqa: E402
 
 TODAY = date(2026, 12, 1)
 
@@ -121,6 +124,15 @@ def test_overnight_interval_and_no_outages():
     page = wrap("<p>Графік на 2 грудня:</p><p>Підчерга 1.1 – 22:00-02:00.<br/>Підчерга 1.2 — відключень не передбачено.</p>")
     q = parse_schedule(page, today=TODAY)[date(2026, 12, 2)].queues
     assert q == {"1.1": [(h(22), h(26))], "1.2": []}
+
+
+def test_fixtures_shared_with_browser_parser():
+    """Ті самі сторінки розбирає docs/parser.js у tests/test_parser.mjs: результати мають збігатися."""
+    pages = sorted((ROOT / "tests" / "fixtures").glob("*.html"))
+    assert pages
+    for page in pages:
+        days = days_payload(parse_schedule(page.read_text(encoding="utf-8"), today=date.fromisoformat(page.stem)))
+        assert days == json.loads(page.with_suffix(".json").read_text(encoding="utf-8")), page.name
 
 
 if __name__ == "__main__":

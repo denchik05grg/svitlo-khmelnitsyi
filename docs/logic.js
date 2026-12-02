@@ -76,6 +76,12 @@ export function fmtDuration(min) {
   return m ? `${h} год ${m} хв` : `${h} год`;
 }
 
+/** 259 -> [[4, 'год'], [19, 'хв']], щоб показати числа більшими за одиниці. */
+export function durationParts(min) {
+  const h = Math.floor(min / 60), m = min % 60;
+  return [...(h ? [[h, 'год']] : []), ...(m || !h ? [[m, 'хв']] : [])];
+}
+
 const WEEKDAYS = ['неділя', 'понеділок', 'вівторок', 'середа', 'четвер', 'пʼятниця', 'субота'];
 const WEEKDAYS_SHORT = ['нд', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
 
@@ -112,6 +118,23 @@ export function fmtIn(ms, nowMs) {
 }
 
 // ---------------------------------------------------------------- графік
+
+/**
+ * Зводить кілька копій графіка ({days, asOf}) в одну. Головна найновіша копія (більший asOf, мс).
+ * Зі старіших беруться лише дні, раніші за неї: сайт прибирає їх знизу сторінки, а сьогоднішній ще потрібен.
+ */
+export function mergeSources(sources, todayIso) {
+  const usable = sources.filter((s) => s?.days?.length && Number.isFinite(s.asOf)).sort((a, b) => a.asOf - b.asOf);
+  if (!usable.length) return null;
+  const yesterday = addDays(todayIso, -1);
+  let days = [];
+  for (const { days: fresh } of usable) {
+    const first = fresh.reduce((min, d) => (d.date < min ? d.date : min), fresh[0].date);
+    days = [...days.filter((d) => d.date < first), ...fresh];
+  }
+  days = days.filter((d) => d.date >= yesterday).sort((a, b) => (a.date < b.date ? -1 : 1));
+  return { days, asOf: usable.at(-1).asOf };
+}
 
 export const getDay = (data, isoDate) => data?.days?.find((d) => d.date === isoDate) ?? null;
 

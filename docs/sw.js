@@ -1,12 +1,13 @@
 // Service worker: робота офлайн (останній завантажений графік) і показ сповіщень на Android.
-const CACHE = 'gpv-v1';
+const CACHE = 'gpv-v2';
 const SHELL = [
-  './', './index.html', './style.css', './app.js', './logic.js', './config.js', './manifest.webmanifest',
+  './', './index.html', './style.css', './app.js', './logic.js', './parser.js', './config.js', './manifest.webmanifest',
+  './fonts/onest-cyrillic.woff2', './fonts/onest-latin.woff2',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)));
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL.map((url) => new Request(url, { cache: 'reload' })))));
   self.skipWaiting();
 });
 
@@ -18,22 +19,27 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Спершу мережа (щоб графік і код завжди були свіжі), а без інтернету — збережена копія.
+// Спершу мережа, а без інтернету збережена копія. Запити до інших сайтів не чіпаємо.
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
   const cacheKey = url.origin + url.pathname; // без ?t=... щоб не накопичувати копії графіка
+  // GitHub Pages дозволяє браузеру 10 хв не перевіряти файли. Після оновлення це змішало б старі й нові модулі,
+  // тому завжди питаємо сервер, чи файл змінився.
+  const fresh = request.mode === 'navigate' ? fetch(request) : fetch(request, { cache: 'no-cache' });
   event.respondWith(
-    fetch(request)
+    fresh
       .then((response) => {
         if (response.ok) {
           const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put(cacheKey, copy));
+          event.waitUntil(caches.open(CACHE).then((cache) => cache.put(cacheKey, copy)));
         }
         return response;
       })
-      .catch(() => caches.match(cacheKey).then((hit) => hit || caches.match('./index.html'))),
+      .catch(async () => (await caches.match(cacheKey))
+        ?? (request.mode === 'navigate' ? caches.match('./index.html') : undefined)
+        ?? Response.error()),
   );
 });
 

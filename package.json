@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node tests/test_parser.mjs && node tests/test_logic.mjs"
+  }
+}

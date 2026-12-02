@@ -1,10 +1,12 @@
-# Кожні 10 хвилин забирає графік із hoe.com.ua, зберігає зміни в репозиторій
-# і публікує веб-застосунок (папка docs/) на GitHub Pages.
+# Зберігає копію графіка з hoe.com.ua в репозиторій і публікує веб-застосунок (папка docs/) на GitHub Pages.
+# Копія запасна: свіжий графік застосунок бере з hoe.com.ua сам, а звідси оновлюються календарі .ics.
 name: Оновлення графіка
 
 on:
   schedule:
-    - cron: "*/10 * * * *"   # GitHub може запускати із затримкою в кілька хвилин
+    # GitHub не гарантує розклад: насправді запусків буває лише кілька на добу.
+    # Хвилини навмисно не круглі, бо на початку години черга на GitHub найдовша.
+    - cron: "7,22,37,52 * * * *"
   workflow_dispatch:          # кнопка «Run workflow» на вкладці Actions
   push:
     branches: [main]
@@ -40,8 +42,11 @@ jobs:
       - name: Встановити залежності
         run: pip install httpx
 
-      - name: Перевірити парсер
-        run: python tests/test_hoe.py
+      - name: Перевірити парсер і розрахунки
+        run: |
+          python tests/test_hoe.py
+          node tests/test_parser.mjs
+          node tests/test_logic.mjs
 
       - name: Завантажити графік
         run: python scripts/update_schedule.py
