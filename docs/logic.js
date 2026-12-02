@@ -103,14 +103,17 @@ export function fmtDayShort(isoDate) {
 
 const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / DAY);
 
+/** «о 14:00», але «об 11:00» (об одинадцятій). */
+export const atTime = (hm) => `${hm.startsWith('11') ? 'об' : 'о'} ${hm}`;
+
 /** «о 14:00» / «завтра о 06:00» / «о 24:00» відносно моменту ref. */
 export function when(ms, refMs) {
   const diff = daysBetween(kyivDate(refMs), kyivDate(ms));
   const hm = kyivHM(ms);
-  if (diff === 0) return `о ${hm}`;
+  if (diff === 0) return atTime(hm);
   if (diff === 1 && hm === '00:00') return 'о 24:00';
-  if (diff === 1) return `завтра о ${hm}`;
-  return `${fmtDayShort(kyivDate(ms))} о ${hm}`;
+  if (diff === 1) return `завтра ${atTime(hm)}`;
+  return `${fmtDayShort(kyivDate(ms))} ${atTime(hm)}`;
 }
 
 export function fmtIn(ms, nowMs) {
@@ -183,7 +186,7 @@ export function dueNotifications(data, subqueues, { leadMin = 30, notifyOn = fal
         result.push({
           key: `warn:${sq}:${s}`,
           title: `⚠️ Підчерга ${sq}: ${fmtIn(s, nowMs)} відключення`,
-          body: `Без світла з ${kyivHM(s)} до ${when(e, s).replace(/^о /, '')}`,
+          body: `Без світла з ${kyivHM(s)} до ${when(e, s).replace(/^об? /, '')}`,
         });
       }
       if (notifyOn && e - POWER_ON_LEAD_MIN * MIN <= nowMs && nowMs < e) {

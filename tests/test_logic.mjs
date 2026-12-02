@@ -24,6 +24,8 @@ const tests = {
     const off = L.statusAt(data, '1.2', now);
     assert.equal(off.kind, 'off');
     assert.equal(L.when(off.until, now), 'о 14:00');
+    assert.equal(L.when(at('2026-11-30T09:00:00Z'), now), 'об 11:00');
+    assert.equal(L.when(at('2026-12-01T09:30:00Z'), now), 'завтра об 11:30');
     assert.equal(L.statusAt(data, '3.1', at('2026-12-02T10:00:00Z')).kind, 'unknown');
   },
   'відключення через північ зливаються'() {
@@ -40,6 +42,8 @@ const tests = {
     const due = L.dueNotifications(data, ['3.1', '2.2'], { leadMin: 30, notifyOn: true }, now);
     assert.deepEqual(due.map((d) => d.body), ['Без світла з 14:00 до 17:00']);
     assert.equal(L.dueNotifications(data, ['3.1'], { leadMin: 0 }, now).length, 0);
+    const until11 = { days: [{ date: '2026-12-02', queues: { '3.1': [[480, 660]] }, text: '' }] };
+    assert.equal(L.dueNotifications(until11, ['3.1'], { leadMin: 30 }, at('2026-12-02T05:45:00Z'))[0].body, 'Без світла з 08:00 до 11:00');
   },
   'новий і змінений графік'() {
     const first = L.scheduleChanges(null, data, ['3.1'], '2026-11-30');

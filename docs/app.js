@@ -145,16 +145,17 @@ function renderStage(nowMs) {
       mode = st.kind;
       const target = st.kind === 'off' ? st.until : st.next;
       const title = st.kind === 'off' ? 'Світла немає' : 'Світло є';
-      let count = '', sub = 'Більше відключень у графіку немає';
+      const action = st.kind === 'off' ? 'увімкнуть' : 'вимкнуть';
+      let count = '', sub = 'більше відключень у графіку немає';
       if (target) {
         const left = Math.max(1, Math.ceil((target - nowMs) / 60_000));
-        count = `<div class="dial-count">${L.durationParts(left).map(([n, unit]) => `<b>${n}</b><span>${unit}</span>`).join('')}</div>`;
-        sub = `${st.kind === 'off' ? 'до увімкнення' : 'до відключення'} ${L.when(target, nowMs)}`;
+        count = `<div class="dial-sub">${action} через</div><div class="dial-count">${L.durationParts(left).map(([n, unit]) => `<b>${n}</b><span>${unit}</span>`).join('')}</div>`;
+        sub = L.when(target, nowMs);
       }
       const intervals = L.getDay(state.data, L.kyivDate(nowMs)).queues[sq] ?? [];
       html = `<div class="dial">${dial(intervals, L.kyivMinutes(nowMs))}<div class="dial-text">
         <div class="dial-state">${title}</div>${count}<div class="dial-sub">${sub}</div></div></div>`;
-      spoken = `Підчерга ${sq}. ${title}. ${target ? `${st.kind === 'off' ? 'Увімкнення' : 'Відключення'} ${L.when(target, nowMs)}` : sub}.`;
+      spoken = `Підчерга ${sq}. ${title}. ${target ? `${action} ${sub}` : sub}.`;
     }
   }
   put('#dial', html);
@@ -168,7 +169,7 @@ const message = (title, text) => `<div class="stage-message"><h1>${esc(title)}</
 
 function renderFresh(nowMs) {
   let text = '';
-  const saved = state.data && `${dayWord(L.kyivDate(state.data.asOf), nowMs)} о ${L.kyivHM(state.data.asOf)}`;
+  const saved = state.data && `${dayWord(L.kyivDate(state.data.asOf), nowMs)} ${L.atTime(L.kyivHM(state.data.asOf))}`;
   if (state.check === 'running') text = state.data ? 'Звіряю з hoe.com.ua…' : '';
   else if (state.check === 'ok') text = `${state.active ? 'За графіком. ' : ''}Звірено з hoe.com.ua ${saved}`;
   else if (state.data) text = `${navigator.onLine ? 'Не вдалося звірити з hoe.com.ua.' : 'Немає інтернету.'} Графік збережено ${saved}`;

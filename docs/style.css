@@ -121,8 +121,8 @@ p { margin: 0; }
 .dial .marker { fill: var(--stage-ink); stroke: var(--stage-edge); stroke-width: 4; }
 .dial text { fill: var(--stage-muted); font-size: 15px; font-weight: 500; text-anchor: middle; dominant-baseline: central; }
 .dial-text { position: absolute; inset: 20%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
-.dial-state { font-size: 1.1875rem; font-weight: 700; }
-.dial-count { display: flex; align-items: baseline; gap: 5px; white-space: nowrap; font-weight: 600; margin: 2px 0 4px; }
+.dial-state { font-size: 1.25rem; font-weight: 700; margin-bottom: 4px; }
+.dial-count { display: flex; align-items: baseline; gap: 5px; white-space: nowrap; font-weight: 600; }
 .dial-count b { font-size: clamp(2.5rem, 13vw, 3.25rem); font-weight: 800; line-height: 1.05; letter-spacing: -.03em; }
 .dial-count b:not(:first-child) { margin-left: 5px; }
 .dial-sub { font-size: .9375rem; line-height: 1.3; color: var(--stage-muted); text-wrap: balance; }
