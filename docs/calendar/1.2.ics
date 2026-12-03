@@ -8,10 +8,10 @@ X-WR-TIMEZONE:Europe/Kyiv
 REFRESH-INTERVAL;VALUE=DURATION:PT1H
 X-PUBLISHED-TTL:PT1H
 BEGIN:VEVENT
-UID:1.2-20261201T0800@gpv-khmelnytskyi
-DTSTAMP:20261202T061111Z
-DTSTART:20261201T060000Z
-DTEND:20261201T090000Z
+UID:1.2-20261203T0800@gpv-khmelnytskyi
+DTSTAMP:20261203T122817Z
+DTSTART:20261203T060000Z
+DTEND:20261203T100000Z
 SUMMARY:🔴 Без світла (підчерга 1.2)
 DESCRIPTION:Графік погодинних відключень\, під
  черга 1.2. Джерело: https://hoe.com.ua/page/pogodinni-vidkljuc
@@ -25,61 +25,10 @@ TRIGGER:-PT30M
 END:VALARM
 END:VEVENT
 BEGIN:VEVENT
-UID:1.2-20261201T1400@gpv-khmelnytskyi
-DTSTAMP:20261202T061111Z
-DTSTART:20261201T120000Z
-DTEND:20261201T160000Z
-SUMMARY:🔴 Без світла (підчерга 1.2)
-DESCRIPTION:Графік погодинних відключень\, під
- черга 1.2. Джерело: https://hoe.com.ua/page/pogodinni-vidkljuc
- hennja
-TRANSP:TRANSPARENT
-BEGIN:VALARM
-ACTION:DISPLAY
-DESCRIPTION:Через 30 хв відключення світла (під
- черга 1.2)
-TRIGGER:-PT30M
-END:VALARM
-END:VEVENT
-BEGIN:VEVENT
-UID:1.2-20261202T0600@gpv-khmelnytskyi
-DTSTAMP:20261202T061111Z
-DTSTART:20261202T040000Z
-DTEND:20261202T060000Z
-SUMMARY:🔴 Без світла (підчерга 1.2)
-DESCRIPTION:Графік погодинних відключень\, під
- черга 1.2. Джерело: https://hoe.com.ua/page/pogodinni-vidkljuc
- hennja
-TRANSP:TRANSPARENT
-BEGIN:VALARM
-ACTION:DISPLAY
-DESCRIPTION:Через 30 хв відключення світла (під
- черга 1.2)
-TRIGGER:-PT30M
-END:VALARM
-END:VEVENT
-BEGIN:VEVENT
-UID:1.2-20261202T1100@gpv-khmelnytskyi
-DTSTAMP:20261202T061111Z
-DTSTART:20261202T090000Z
-DTEND:20261202T120000Z
-SUMMARY:🔴 Без світла (підчерга 1.2)
-DESCRIPTION:Графік погодинних відключень\, під
- черга 1.2. Джерело: https://hoe.com.ua/page/pogodinni-vidkljuc
- hennja
-TRANSP:TRANSPARENT
-BEGIN:VALARM
-ACTION:DISPLAY
-DESCRIPTION:Через 30 хв відключення світла (під
- черга 1.2)
-TRIGGER:-PT30M
-END:VALARM
-END:VEVENT
-BEGIN:VEVENT
-UID:1.2-20261202T1700@gpv-khmelnytskyi
-DTSTAMP:20261202T061111Z
-DTSTART:20261202T150000Z
-DTEND:20261202T180000Z
+UID:1.2-20261203T1600@gpv-khmelnytskyi
+DTSTAMP:20261203T122817Z
+DTSTART:20261203T140000Z
+DTEND:20261203T180000Z
 SUMMARY:🔴 Без світла (підчерга 1.2)
 DESCRIPTION:Графік погодинних відключень\, під
  черга 1.2. Джерело: https://hoe.com.ua/page/pogodinni-vidkljuc
