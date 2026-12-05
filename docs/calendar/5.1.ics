@@ -8,61 +8,27 @@ X-WR-TIMEZONE:Europe/Kyiv
 REFRESH-INTERVAL;VALUE=DURATION:PT1H
 X-PUBLISHED-TTL:PT1H
 BEGIN:VEVENT
-UID:5.1-20261204T0400@gpv-khmelnytskyi
-DTSTAMP:20261204T234647Z
-DTSTART:20261204T020000Z
-DTEND:20261204T040000Z
-SUMMARY:🔴 Без світла (підчерга 5.1)
-DESCRIPTION:Графік погодинних відключень\, під
- черга 5.1. Джерело: https://hoe.com.ua/page/pogodinni-vidkljuc
- hennja
-TRANSP:TRANSPARENT
-BEGIN:VALARM
-ACTION:DISPLAY
-DESCRIPTION:Через 30 хв відключення світла (під
- черга 5.1)
-TRIGGER:-PT30M
-END:VALARM
-END:VEVENT
-BEGIN:VEVENT
-UID:5.1-20261204T1200@gpv-khmelnytskyi
-DTSTAMP:20261204T234647Z
-DTSTART:20261204T100000Z
-DTEND:20261204T140000Z
-SUMMARY:🔴 Без світла (підчерга 5.1)
-DESCRIPTION:Графік погодинних відключень\, під
- черга 5.1. Джерело: https://hoe.com.ua/page/pogodinni-vidkljuc
- hennja
-TRANSP:TRANSPARENT
-BEGIN:VALARM
-ACTION:DISPLAY
-DESCRIPTION:Через 30 хв відключення світла (під
- черга 5.1)
-TRIGGER:-PT30M
-END:VALARM
-END:VEVENT
-BEGIN:VEVENT
-UID:5.1-20261204T1900@gpv-khmelnytskyi
-DTSTAMP:20261204T234647Z
-DTSTART:20261204T170000Z
-DTEND:20261204T190000Z
-SUMMARY:🔴 Без світла (підчерга 5.1)
-DESCRIPTION:Графік погодинних відключень\, під
- черга 5.1. Джерело: https://hoe.com.ua/page/pogodinni-vidkljuc
- hennja
-TRANSP:TRANSPARENT
-BEGIN:VALARM
-ACTION:DISPLAY
-DESCRIPTION:Через 30 хв відключення світла (під
- черга 5.1)
-TRIGGER:-PT30M
-END:VALARM
-END:VEVENT
-BEGIN:VEVENT
 UID:5.1-20261205T1100@gpv-khmelnytskyi
-DTSTAMP:20261204T234647Z
+DTSTAMP:20261205T135013Z
 DTSTART:20261205T090000Z
-DTEND:20261205T120000Z
+DTEND:20261205T110000Z
+SUMMARY:🔴 Без світла (підчерга 5.1)
+DESCRIPTION:Графік погодинних відключень\, під
+ черга 5.1. Джерело: https://hoe.com.ua/page/pogodinni-vidkljuc
+ hennja
+TRANSP:TRANSPARENT
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:Через 30 хв відключення світла (під
+ черга 5.1)
+TRIGGER:-PT30M
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:5.1-20261205T2000@gpv-khmelnytskyi
+DTSTAMP:20261205T135013Z
+DTSTART:20261205T180000Z
+DTEND:20261205T220000Z
 SUMMARY:🔴 Без світла (підчерга 5.1)
 DESCRIPTION:Графік погодинних відключень\, під
  черга 5.1. Джерело: https://hoe.com.ua/page/pogodinni-vidkljuc
