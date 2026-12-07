@@ -9,9 +9,9 @@ REFRESH-INTERVAL;VALUE=DURATION:PT1H
 X-PUBLISHED-TTL:PT1H
 BEGIN:VEVENT
 UID:4.2-20261207T0800@gpv-khmelnytskyi
-DTSTAMP:20261207T095345Z
+DTSTAMP:20261207T211834Z
 DTSTART:20261207T060000Z
-DTEND:20261207T100000Z
+DTEND:20261207T080000Z
 SUMMARY:🔴 Без світла (підчерга 4.2)
 DESCRIPTION:Графік погодинних відключень\, під
  черга 4.2. Джерело: https://hoe.com.ua/page/pogodinni-vidkljuc
@@ -26,9 +26,9 @@ END:VALARM
 END:VEVENT
 BEGIN:VEVENT
 UID:4.2-20261207T1400@gpv-khmelnytskyi
-DTSTAMP:20261207T095345Z
+DTSTAMP:20261207T211834Z
 DTSTART:20261207T120000Z
-DTEND:20261207T140000Z
+DTEND:20261207T170000Z
 SUMMARY:🔴 Без світла (підчерга 4.2)
 DESCRIPTION:Графік погодинних відключень\, під
  черга 4.2. Джерело: https://hoe.com.ua/page/pogodinni-vidkljuc
@@ -42,10 +42,44 @@ TRIGGER:-PT30M
 END:VALARM
 END:VEVENT
 BEGIN:VEVENT
-UID:4.2-20261207T1800@gpv-khmelnytskyi
-DTSTAMP:20261207T095345Z
-DTSTART:20261207T160000Z
-DTEND:20261207T180000Z
+UID:4.2-20261207T2100@gpv-khmelnytskyi
+DTSTAMP:20261207T211834Z
+DTSTART:20261207T190000Z
+DTEND:20261207T220000Z
+SUMMARY:🔴 Без світла (підчерга 4.2)
+DESCRIPTION:Графік погодинних відключень\, під
+ черга 4.2. Джерело: https://hoe.com.ua/page/pogodinni-vidkljuc
+ hennja
+TRANSP:TRANSPARENT
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:Через 30 хв відключення світла (під
+ черга 4.2)
+TRIGGER:-PT30M
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:4.2-20261208T1000@gpv-khmelnytskyi
+DTSTAMP:20261207T211834Z
+DTSTART:20261208T080000Z
+DTEND:20261208T120000Z
+SUMMARY:🔴 Без світла (підчерга 4.2)
+DESCRIPTION:Графік погодинних відключень\, під
+ черга 4.2. Джерело: https://hoe.com.ua/page/pogodinni-vidkljuc
+ hennja
+TRANSP:TRANSPARENT
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:Через 30 хв відключення світла (під
+ черга 4.2)
+TRIGGER:-PT30M
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:4.2-20261208T1800@gpv-khmelnytskyi
+DTSTAMP:20261207T211834Z
+DTSTART:20261208T160000Z
+DTEND:20261208T190000Z
 SUMMARY:🔴 Без світла (підчерга 4.2)
 DESCRIPTION:Графік погодинних відключень\, під
  черга 4.2. Джерело: https://hoe.com.ua/page/pogodinni-vidkljuc
