@@ -1,10 +1,10 @@
-import { LIVE_RELAY, SERVER_URL, TELEGRAM_BOT } from './config.js?v=5';
-import * as L from './logic.js?v=5';
-import { NewsFeed, NEWS_HOURS } from './news.js?v=5';
-import { parseSchedule } from './parser.js?v=5';
-import * as Push from './push.js?v=5';
-import { NEWS_GROUPS, SOURCES, telegramName } from './sources.js?v=5';
-import { LANG_NAMES, Translator } from './translate.js?v=5';
+import { LIVE_RELAY, SERVER_URL, TELEGRAM_BOT } from './config.js?v=6';
+import * as L from './logic.js?v=6';
+import { NewsFeed, NEWS_HOURS } from './news.js?v=6';
+import { parseSchedule } from './parser.js?v=6';
+import * as Push from './push.js?v=6';
+import { NEWS_GROUPS, SOURCES, telegramName } from './sources.js?v=6';
+import { LANG_NAMES, Translator } from './translate.js?v=6';
 
 const SOURCE_URL = 'https://hoe.com.ua/page/pogodinni-vidkljuchennja';
 const SAVED_URL = 'data/schedule.json';
@@ -381,10 +381,20 @@ function renderSources() {
 
 // ------------------------------------------------------------ новини: стрічка
 async function fetchText(url) {
-  if (SERVER_URL) return (await request(`${SERVER_URL.replace(/\/$/, '')}/proxy?url=${encodeURIComponent(url)}`)).text();
-  if (!LIVE_RELAY) throw new Error('немає посередника');
-  const res = await request(LIVE_RELAY + url, { 'x-return-format': 'html', 'x-no-cache': 'true' });
-  return res.text();
+  let serverError = null;
+  if (SERVER_URL) {
+    try {
+      return await (await request(`${SERVER_URL.replace(/\/$/, '')}/proxy?url=${encodeURIComponent(url)}`)).text();
+    } catch (err) {
+      serverError = err; // деякі сайти (як ITC.ua) не пускають сервери Cloudflare, тоді пробуємо Jina
+    }
+  }
+  if (!LIVE_RELAY) throw serverError ?? new Error('немає посередника');
+  try {
+    return await (await request(LIVE_RELAY + url, { 'x-return-format': 'html', 'x-no-cache': 'true' })).text();
+  } catch (err) {
+    throw serverError ?? err;
+  }
 }
 
 const feed = new NewsFeed({
@@ -400,6 +410,8 @@ const translator = new Translator({
   save: (cache) => store.set('gpv.tr', cache),
   onChange: () => { if (state.view === 'news') renderNews(Date.now()); },
 });
+// Джерела, яких більше немає у списку (як прибраний розділ «Росія»), не тримаємо в памʼяті
+for (const id of Object.keys(feed.cache)) if (!allSources().some((s) => s.id === id)) feed.forget(id);
 // Переклади новин, що випали зі стрічки, більше не потрібні
 translator.prune(new Set(Object.values(feed.prune()).flatMap((entry) => entry.items.map((x) => x.id))));
 

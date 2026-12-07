@@ -12,6 +12,19 @@ export const sourceUrl = (src) => src.rss ?? `https://t.me/s/${src.tg}`;
 
 // Реклама й партнерські пости (в російськомовних каналах їх позначають «Реклама», «erid»)
 const AD = /(^|[\s#])(реклама|реклами|партн[её]рськ\w*|партн[её]рск\w*|промо)\b|\berid\b/i;
+// Рекламні добірки знижок англомовних техно- та ігрових сайтів («Save 65% Off…», «…for $212 Shipped», «Best Deals»).
+// Лише для цих розділів: у світових і українських новинах «знижки» й «угоди» бувають справжніми новинами.
+export const SHOPPING_GROUPS = new Set(['tech', 'ai', 'games']);
+const SHOP_CATEGORY = /^(deals?|gift guides?|shopping|sponsored|partner content)$/i;
+const SHOP_TITLE = new RegExp([
+  /\b\d+% off\b/, /\bsave (up to )?(\$\d|\d+%)/, /\$\d[\d,.]*\s+shipped\b/,
+  /\$\d[\d,.]*\s+(at|on|from)\s+(amazon|best buy|walmart|target|newegg)\b/, /\bfor (less than|under|only|just) \$\d/,
+  /\bbest deals\b/, /\b(black friday|cyber monday|prime day) (price|deal|sale)s?\b/, /\bgifts? under \$\d/,
+].map((r) => r.source).join('|'), 'i');
+
+/** Чи це рекламна добірка знижок (за заголовком і рубриками RSS). */
+export const isShopping = (title, categories = []) => SHOP_TITLE.test(title) || categories.some((c) => SHOP_CATEGORY.test(c.trim()));
+
 // Службові рядки наприкінці постів
 const FOOTER = /підписатис|подписаться|надіслати новину|прислать новость|наш канал|subscribe|^\s*@\w+\s*$/i;
 
@@ -45,8 +58,8 @@ function rssImage(item, rawDescription) {
   return m ? safeUrl(m[1].replace(/&amp;/g, '&')) : '';
 }
 
-/** RSS 2.0 / RDF / Atom → [{id, src, title, text, link, time, img}]. */
-export function parseRss(xml, srcId) {
+/** RSS 2.0 / RDF / Atom → [{id, src, title, text, link, time, img}]. dropShopping — відкидати добірки знижок. */
+export function parseRss(xml, srcId, { dropShopping = false } = {}) {
   const doc = new DOMParser().parseFromString(String(xml).replace(/^﻿/, '').trimStart(), 'text/xml');
   if (doc.getElementsByTagName('parsererror').length) throw new Error('не вдалося прочитати RSS');
   const out = [];
@@ -60,6 +73,7 @@ export function parseRss(xml, srcId) {
     let text = plain(raw);
     if (text.startsWith(title)) text = text.slice(title.length).trim();
     if (!title || !Number.isFinite(time) || AD.test(title)) continue;
+    if (dropShopping && isShopping(title, [...item.getElementsByTagName('category')].map((c) => c.getAttribute('term') ?? c.textContent ?? ''))) continue;
     out.push({ id: `${srcId}|${link || title}`, src: srcId, title: cut(title, 300), text: cut(text, 320), link, time, img: rssImage(item, raw) });
   }
   return out;
@@ -118,7 +132,7 @@ export class NewsFeed {
         const src = todo[next++];
         try {
           const body = await this.fetchText(sourceUrl(src));
-          const parsed = src.rss ? parseRss(body, src.id) : parseTelegram(body, src.id);
+          const parsed = src.rss ? parseRss(body, src.id, { dropShopping: SHOPPING_GROUPS.has(src.group) }) : parseTelegram(body, src.id);
           if (!parsed.length && !src.rss && !/tgme_widget_message/.test(body)) throw new Error('канал не знайдено або він закритий');
           const now = Date.now();
           const items = parsed.filter((x) => now - x.time < KEEP_MS).sort((a, b) => b.time - a.time).slice(0, PER_SOURCE);

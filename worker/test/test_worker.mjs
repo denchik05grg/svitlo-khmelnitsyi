@@ -146,7 +146,7 @@ const tests = {
     const ok = await call('https://t.me/s/suspilnenews');
     assert.equal(ok.status, 200);
     assert.equal(ok.headers.get('access-control-allow-origin'), '*');
-    assert.equal((await call('https://meduza.io/rss/all')).status, 200);
+    assert.equal((await call('https://www.theverge.com/rss/index.xml')).status, 200);
     assert.equal((await call('https://t.me/joinchat/abc')).status, 403);
     assert.equal((await call('https://evil.example/')).status, 403);
     assert.equal((await call('http://hoe.com.ua/')).status, 403);

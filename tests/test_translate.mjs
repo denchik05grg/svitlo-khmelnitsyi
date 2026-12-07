@@ -1,6 +1,6 @@
 // Переклад новин (docs/translate.js) з підставним перекладачем. Запуск: node tests/test_translate.mjs
 import assert from 'node:assert/strict';
-import { batches, looksUkrainian, Translator, TRANSLATE_URL } from '../docs/translate.js';
+import { batches, looksRussian, looksUkrainian, Translator, TRANSLATE_URL } from '../docs/translate.js';
 
 const news = (id, title, text = '') => ({ id, title, text });
 
@@ -35,17 +35,19 @@ const tests = {
     assert.equal(looksUkrainian('Зеленский встретился с премьером'), false);
     assert.equal(looksUkrainian('Russia launched drones'), false);
     assert.equal(looksUkrainian('Їжак'), true);
+    assert.equal(looksRussian('Зеленский выступил в Брюсселе'), true);
+    assert.equal(looksRussian('Зеленський зустрівся з прем’єром'), false);
   },
   async 'перекладає заголовок і текст одним запитом і зберігає'() {
     const google = fakeGoogle();
     const { t, store } = translator(google);
-    const items = [news('a', 'Drones over Kyiv', 'Air defence active'), news('b', 'В Москве задержали активиста')];
+    const items = [news('a', 'Drones over Kyiv', 'Air defence active'), news('b', 'Nintendo announces new console')];
     await t.run(items.filter((x) => t.needs(x)));
     assert.equal(google.calls.length, 1);
     assert.equal(google.calls[0].url, TRANSLATE_URL);
-    assert.deepEqual(google.calls[0].q, ['Drones over Kyiv', 'Air defence active', 'В Москве задержали активиста']);
+    assert.deepEqual(google.calls[0].q, ['Drones over Kyiv', 'Air defence active', 'Nintendo announces new console']);
     assert.deepEqual(t.get(items[0]), { h: t.cache.a.h, lang: 'en', title: '[uk] Drones over Kyiv', text: '[uk] Air defence active' });
-    assert.equal(t.get(items[1]).title, '[uk] В Москве задержали активиста');
+    assert.equal(t.get(items[1]).title, '[uk] Nintendo announces new console');
     assert.equal(t.get(items[1]).text, '');
     assert.ok(store.value.a && store.value.b, 'переклади збережено');
     assert.equal(t.busy, false);
@@ -63,6 +65,17 @@ const tests = {
     assert.equal(google.calls.length, 1);
     assert.equal(t.get(short), null, 'показуємо як є, без позначки «перекладено»');
     assert.equal(t.needs(short), false, 'і вдруге не питаємо');
+  },
+  async 'російську не перекладає'() {
+    const google = fakeGoogle({ langOf: () => 'ru' });
+    const { t } = translator(google);
+    assert.equal(t.needs(news('a', 'В Москве задержали активистов и обыскали офис')), false, 'видно з літер');
+    assert.equal(t.needs(news('b', 'Взрывы в Белгороде'), { lang: 'ru' }), false, 'джерело російськомовне');
+    const unclear = news('c', 'Удар по Белгороду'); // ні ы/э/ъ/ё, ні і/ї/є/ґ: з літер не зрозуміло, Google скаже, що це російська
+    assert.equal(t.needs(unclear), true);
+    await t.run([unclear]);
+    assert.equal(t.get(unclear), null, 'показуємо оригінал');
+    assert.equal(t.needs(unclear), false);
   },
   async 'якщо текст новини змінився, перекладає заново'() {
     const google = fakeGoogle();

@@ -1,4 +1,5 @@
 // Переклад новин українською через безкоштовну адресу Google Перекладача (без ключа й реєстрації).
+// Українську й російську не перекладаємо: першу не треба, другу користувач читає і так.
 // Перекладається лише текст новини, і кожна новина лише раз: переклад зберігається в браузері.
 // Якщо Google не відповідає, показується оригінал. Без DOM, тож файл перевіряється тестами в Node.
 
@@ -9,12 +10,15 @@ const RETRY_MS = 2 * 60_000;
 const TIMEOUT_MS = 20_000;
 
 export const LANG_NAMES = {
-  en: 'англійської', ru: 'російської', de: 'німецької', fr: 'французької', es: 'іспанської', it: 'італійської',
+  en: 'англійської', de: 'німецької', fr: 'французької', es: 'іспанської', it: 'італійської',
   pl: 'польської', be: 'білоруської', ar: 'арабської', he: 'івриту', tr: 'турецької', ka: 'грузинської', kk: 'казахської',
 };
 
+const KEEP = new Set(['uk', 'ru']); // мови, з яких не перекладаємо
+
 // Російська не має і/ї/є/ґ, українська — ы/э/ъ/ё
 export const looksUkrainian = (text) => /[іїєґ]/i.test(text) && !/[ыэъё]/i.test(text);
+export const looksRussian = (text) => /[ыэъё]/i.test(text);
 
 /** Короткий відбиток тексту: якщо пост відредагували, перекладаємо заново. */
 function digest(item) {
@@ -50,20 +54,21 @@ export class Translator {
     this.fetch = doFetch;
     this.save = save;
     this.onChange = onChange;
-    this.cache = load() ?? {}; // {id: {h, lang, title?, text?}}; title немає, якщо новина вже українською
+    this.cache = load() ?? {}; // {id: {h, lang, title?, text?}}; title немає, якщо мову не перекладаємо
     this.busy = false;
     this.failedAt = 0;
   }
 
-  /** Переклад новини або null (ще не перекладено, вже українською чи текст змінився). */
+  /** Переклад новини або null (ще не перекладено, мова не потребує перекладу чи текст змінився). */
   get(item) {
     const c = this.cache[item.id];
     return c && c.h === digest(item) && c.title != null ? c : null;
   }
 
-  /** Чи треба цю новину перекладати. src — її джерело (lang: 'uk' означає українськомовне). */
+  /** Чи треба цю новину перекладати. src — її джерело (src.lang — мова видання, якщо відома). */
   needs(item, src) {
-    if (src?.lang === 'uk' || looksUkrainian(`${item.title} ${item.text ?? ''}`)) return false;
+    const all = `${item.title} ${item.text ?? ''}`;
+    if (KEEP.has(src?.lang) || looksUkrainian(all) || looksRussian(all)) return false;
     return this.cache[item.id]?.h !== digest(item);
   }
 
@@ -94,7 +99,7 @@ export class Translator {
         for (const item of batch) {
           const [title, lang] = parts[i++];
           const text = item.text ? parts[i++][0] : '';
-          this.cache[item.id] = lang === 'uk'
+          this.cache[item.id] = KEEP.has(lang)
             ? { h: digest(item), lang }
             : { h: digest(item), lang: String(lang ?? ''), title: title.trim(), text: text.trim() };
         }

@@ -1,14 +1,16 @@
 // Джерела стрічки новин. Без DOM: цей файл читає і застосунок, і сервер (worker/), щоб знати, які сайти дозволено.
-//   group: world (найбільші світові медіа) | ua (незалежні українські) | ru (незалежні російськомовні, не державні)
+//   group: world (найбільші світові медіа) | ua (незалежні українські) | tech (техніка) | ai (штучний інтелект) | games (ігри)
 //   rss: адреса RSS; tg: імʼя публічного Telegram-каналу (читається сторінка t.me/s/<імʼя>)
-//   lang: мова видання (uk — не перекладаємо; для своїх каналів мову визначає перекладач)
+//   lang: мова видання (uk не перекладаємо; для своїх каналів мову визначає перекладач, російську теж не перекладаємо)
 //   on: чи ввімкнене джерело за замовчуванням (кожне можна ввімкнути чи вимкнути в налаштуваннях)
 
 export const NEWS_GROUPS = [
   ['all', 'Усе'],
   ['world', 'Світ'],
   ['ua', 'Україна'],
-  ['ru', 'Росія'],
+  ['tech', 'Техніка'],
+  ['ai', 'ШІ'],
+  ['games', 'Ігри'],
   ['own', 'Мої'],
 ];
 
@@ -31,13 +33,33 @@ export const SOURCES = [
   { id: 'babel', name: 'Бабель', group: 'ua', lang: 'uk', tg: 'babel', on: false },
   { id: 'zn', name: 'Дзеркало тижня', group: 'ua', lang: 'uk', rss: 'https://zn.ua/rss/full.rss', on: false },
 
-  { id: 'meduza', name: 'Медуза', group: 'ru', lang: 'ru', rss: 'https://meduza.io/rss/all', on: true },
-  { id: 'tvrain', name: 'Дождь', group: 'ru', lang: 'ru', rss: 'https://tvrain.tv/export/rss/all.xml', on: true },
-  { id: 'bbc-ru', name: 'BBC Русская служба', group: 'ru', lang: 'ru', rss: 'https://feeds.bbci.co.uk/russian/rss.xml', on: true },
-  { id: 'novaya', name: 'Новая газета Европа', group: 'ru', lang: 'ru', rss: 'https://novayagazeta.eu/feed/rss', on: true },
-  { id: 'mediazona', name: 'Медиазона', group: 'ru', lang: 'ru', rss: 'https://zona.media/rss', on: true },
-  { id: 'insider', name: 'The Insider', group: 'ru', lang: 'ru', rss: 'https://theins.ru/feed', on: false },
-  { id: 'istories', name: 'Важные истории', group: 'ru', lang: 'ru', tg: 'istories_media', on: false },
+  { id: 'itc', name: 'ITC.ua', group: 'tech', lang: 'uk', rss: 'https://itc.ua/ua/feed/', on: true },
+  { id: 'devua', name: 'dev.ua', group: 'tech', lang: 'uk', rss: 'https://dev.ua/rss', on: true },
+  { id: 'mezha', name: 'Межа', group: 'tech', lang: 'uk', rss: 'https://mezha.ua/feed/', on: true },
+  { id: 'verge', name: 'The Verge', group: 'tech', lang: 'en', rss: 'https://www.theverge.com/rss/index.xml', on: true },
+  { id: 'ars', name: 'Ars Technica', group: 'tech', lang: 'en', rss: 'https://feeds.arstechnica.com/arstechnica/index', on: false },
+  { id: 'techcrunch', name: 'TechCrunch', group: 'tech', lang: 'en', rss: 'https://techcrunch.com/feed/', on: false },
+  { id: 'ain', name: 'AIN.UA', group: 'tech', lang: 'uk', rss: 'https://ain.ua/feed/', on: false },
+  { id: 'engadget', name: 'Engadget', group: 'tech', lang: 'en', rss: 'https://www.engadget.com/rss.xml', on: false },
+  { id: 'wired', name: 'Wired', group: 'tech', lang: 'en', rss: 'https://www.wired.com/feed/rss', on: false },
+
+  { id: 'ain-ai', name: 'AIN.UA · ШІ', group: 'ai', lang: 'uk', rss: 'https://ain.ua/tag/shtuchnyj-intelekt/feed/', on: true },
+  { id: 'verge-ai', name: 'The Verge · ШІ', group: 'ai', lang: 'en', rss: 'https://www.theverge.com/rss/ai-artificial-intelligence/index.xml', on: true },
+  { id: 'techcrunch-ai', name: 'TechCrunch · ШІ', group: 'ai', lang: 'en', rss: 'https://techcrunch.com/category/artificial-intelligence/feed/', on: true },
+  { id: 'mit-ai', name: 'MIT Technology Review', group: 'ai', lang: 'en', rss: 'https://www.technologyreview.com/topic/artificial-intelligence/feed', on: true },
+  { id: 'openai', name: 'OpenAI', group: 'ai', lang: 'en', rss: 'https://openai.com/news/rss.xml', on: true },
+  { id: 'deepmind', name: 'Google DeepMind', group: 'ai', lang: 'en', rss: 'https://deepmind.google/blog/rss.xml', on: true },
+  { id: 'huggingface', name: 'Hugging Face', group: 'ai', lang: 'en', rss: 'https://huggingface.co/blog/feed.xml', on: false },
+  { id: 'ars-ai', name: 'Ars Technica · ШІ', group: 'ai', lang: 'en', rss: 'https://arstechnica.com/ai/feed/', on: false },
+
+  { id: 'itc-games', name: 'ITC.ua · Ігри', group: 'games', lang: 'uk', rss: 'https://itc.ua/ua/igri/feed/', on: true },
+  { id: 'playua', name: 'PlayUA', group: 'games', lang: 'uk', rss: 'https://playua.net/feed/', on: true },
+  { id: 'ign', name: 'IGN', group: 'games', lang: 'en', rss: 'https://www.ign.com/rss/articles/feed', on: true },
+  { id: 'pcgamer', name: 'PC Gamer', group: 'games', lang: 'en', rss: 'https://www.pcgamer.com/rss/', on: true },
+  { id: 'eurogamer', name: 'Eurogamer', group: 'games', lang: 'en', rss: 'https://www.eurogamer.net/feed', on: false },
+  { id: 'gamespot', name: 'GameSpot', group: 'games', lang: 'en', rss: 'https://www.gamespot.com/feeds/mashup/', on: false },
+  { id: 'polygon', name: 'Polygon', group: 'games', lang: 'en', rss: 'https://www.polygon.com/feed/', on: false },
+  { id: 'rps', name: 'Rock Paper Shotgun', group: 'games', lang: 'en', rss: 'https://www.rockpapershotgun.com/feed', on: false },
 ];
 
 /** Сайти, які сервер погоджується завантажувати для застосунку (а Telegram-канали — будь-які публічні). */
