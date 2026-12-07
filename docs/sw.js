@@ -1,5 +1,5 @@
 // Service worker: робота офлайн (останній завантажений графік), push-сповіщення від сервера і показ сповіщень на Android.
-const CACHE = 'gpv-v3';
+const CACHE = 'gpv-v4';
 const SHELL = [
   './', './index.html', './style.css', './app.js', './logic.js', './parser.js', './config.js', './news.js', './push.js',
   './sources.js', './manifest.webmanifest',

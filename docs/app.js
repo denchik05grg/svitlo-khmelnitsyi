@@ -1,9 +1,9 @@
-import { LIVE_RELAY, SERVER_URL, TELEGRAM_BOT } from './config.js?v=3';
-import * as L from './logic.js?v=3';
-import { NewsFeed, NEWS_HOURS } from './news.js?v=3';
-import { parseSchedule } from './parser.js?v=3';
-import * as Push from './push.js?v=3';
-import { NEWS_GROUPS, SOURCES, telegramName } from './sources.js?v=3';
+import { LIVE_RELAY, SERVER_URL, TELEGRAM_BOT } from './config.js?v=4';
+import * as L from './logic.js?v=4';
+import { NewsFeed, NEWS_HOURS } from './news.js?v=4';
+import { parseSchedule } from './parser.js?v=4';
+import * as Push from './push.js?v=4';
+import { NEWS_GROUPS, SOURCES, telegramName } from './sources.js?v=4';
 
 const SOURCE_URL = 'https://hoe.com.ua/page/pogodinni-vidkljuchennja';
 const SAVED_URL = 'data/schedule.json';
@@ -475,12 +475,12 @@ function render() {
 
 function showView(view) {
   state.view = VIEWS.includes(view) ? view : 'power';
-  for (const el of document.querySelectorAll('[data-view]')) el.hidden = el.dataset.view !== state.view;
+  for (const el of document.querySelectorAll('main > .view')) el.hidden = el.dataset.view !== state.view;
   for (const a of document.querySelectorAll('[data-nav]')) {
     if (a.dataset.nav === state.view) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   }
-  document.body.dataset.view = state.view;
+  document.body.dataset.page = state.view; // не data-view: інакше рядок вище сховав би й саму сторінку
   render();
   if (state.view === 'news') refreshNews();
 }

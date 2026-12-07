@@ -2,7 +2,7 @@
 // Це той самий алгоритм, що й у hoe.py. Зміни вносьте в обидва файли:
 // tests/test_hoe.py і tests/test_parser.mjs звіряють їх на однакових сторінках (tests/fixtures).
 
-import { SUBQUEUES } from './logic.js?v=3';
+import { SUBQUEUES } from './logic.js?v=4';
 
 const MONTHS = ['січня', 'лютого', 'березня', 'квітня', 'травня', 'червня',
   'липня', 'серпня', 'вересня', 'жовтня', 'листопада', 'грудня'];
