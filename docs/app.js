@@ -1,9 +1,10 @@
-import { LIVE_RELAY, SERVER_URL, TELEGRAM_BOT } from './config.js?v=4';
-import * as L from './logic.js?v=4';
-import { NewsFeed, NEWS_HOURS } from './news.js?v=4';
-import { parseSchedule } from './parser.js?v=4';
-import * as Push from './push.js?v=4';
-import { NEWS_GROUPS, SOURCES, telegramName } from './sources.js?v=4';
+import { LIVE_RELAY, SERVER_URL, TELEGRAM_BOT } from './config.js?v=5';
+import * as L from './logic.js?v=5';
+import { NewsFeed, NEWS_HOURS } from './news.js?v=5';
+import { parseSchedule } from './parser.js?v=5';
+import * as Push from './push.js?v=5';
+import { NEWS_GROUPS, SOURCES, telegramName } from './sources.js?v=5';
+import { LANG_NAMES, Translator } from './translate.js?v=5';
 
 const SOURCE_URL = 'https://hoe.com.ua/page/pogodinni-vidkljuchennja';
 const SAVED_URL = 'data/schedule.json';
@@ -47,6 +48,7 @@ const state = {
   newsLimit: NEWS_PAGE,
   sourcesOn: store.get('gpv.sources', {}),
   ownChannels: store.get('gpv.ownChannels', []),
+  translate: store.get('gpv.translate', true),
   nudgeHidden: store.get('gpv.nudgeHidden', false),
 };
 
@@ -392,17 +394,35 @@ const feed = new NewsFeed({
   onChange: () => { if (state.view === 'news') renderNews(Date.now()); },
 });
 
+const translator = new Translator({
+  fetch: (url, options) => fetch(url, options), // не передавати fetch напряму: без window він падає з «Illegal invocation»
+  load: () => store.get('gpv.tr', null),
+  save: (cache) => store.set('gpv.tr', cache),
+  onChange: () => { if (state.view === 'news') renderNews(Date.now()); },
+});
+// Переклади новин, що випали зі стрічки, більше не потрібні
+translator.prune(new Set(Object.values(feed.prune()).flatMap((entry) => entry.items.map((x) => x.id))));
+
 const openNews = new Set();
+const showOriginal = new Set(); // новини, в яких зараз показано оригінал замість перекладу
 
 function newsItem(item, nowMs) {
   const src = sourceById.get(item.src);
   if (!src) return '';
   const open = openNews.has(item.id) ? ' open' : '';
+  const tr = state.translate ? translator.get(item) : null;
+  const original = !tr || showOriginal.has(item.id);
+  const title = original ? item.title : tr.title;
+  const text = original ? item.text : tr.text;
+  const lang = original && tr?.lang ? ` lang="${esc(tr.lang)}"` : '';
+  const link = item.link ? `<a class="news-link" href="${esc(item.link)}" target="_blank" rel="noopener">Відкрити в ${src.tg ? 'Telegram' : 'джерелі'} ↗</a>` : '';
+  const toggle = tr ? `<button type="button" class="tr-toggle" data-original="${esc(item.id)}">${original
+    ? 'Показати переклад' : `Перекладено з ${esc(LANG_NAMES[tr.lang] ?? 'іншої мови')} · оригінал`}</button>` : '';
   return `<details class="news-item" data-id="${esc(item.id)}"${open}><summary>
     <div class="news-meta"><i class="src-badge" style="--h:${hue(src.id)}">${esc(src.name.replace(/^(The |@)/, '')[0])}</i><b>${esc(src.name)}</b><time>${esc(L.ago(item.time, nowMs))}</time></div>
-    <div class="news-main"><div><h3>${esc(item.title)}</h3>${item.text ? `<p>${esc(item.text)}</p>` : ''}</div>
+    <div class="news-main"><div${lang}><h3>${esc(title)}</h3>${text ? `<p>${esc(text)}</p>` : ''}</div>
     ${item.img ? `<img src="${esc(item.img)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}</div>
-  </summary>${item.link ? `<a class="news-link" href="${esc(item.link)}" target="_blank" rel="noopener">Відкрити в ${src.tg ? 'Telegram' : 'джерелі'} ↗</a>` : ''}</details>`;
+  </summary>${link || toggle ? `<div class="news-foot">${link}${toggle}</div>` : ''}</details>`;
 }
 
 function renderNews(nowMs) {
@@ -420,6 +440,7 @@ function renderNews(nowMs) {
 
   let status = feed.busy ? 'Оновлюю…' : '';
   if (!feed.busy && updated) status = `${items.length} за ${NEWS_HOURS} год · оновлено ${L.atTime(L.kyivHM(updated))}`;
+  if (translator.busy) status += `${status ? ' · ' : ''}перекладаю…`;
   if (failed.length) status += `${status ? ' · ' : ''}не відповіли: ${failed.map((s) => s.name).join(', ')}`;
   put('#news-status', esc(status));
 
@@ -431,8 +452,11 @@ function renderNews(nowMs) {
     put('#news-list', `<p class="empty">${feed.busy ? 'Завантажую новини…' : 'Новин поки немає. Натисніть оновлення вгорі.'}</p>`);
     return;
   }
+  const shown = items.slice(0, state.newsLimit);
+  // Перекладаємо лише те, що на екрані; решту — коли натиснуть «Показати ще»
+  if (state.translate) translator.run(shown.filter((x) => translator.needs(x, sourceById.get(x.src))));
   let html = '', lastDay = '';
-  for (const item of items.slice(0, state.newsLimit)) {
+  for (const item of shown) {
     const day = L.kyivDate(item.time);
     if (day !== lastDay) {
       const word = L.dayWord(day, nowMs);
@@ -719,6 +743,9 @@ document.addEventListener('click', async (e) => {
     } else {
       notify('Сповіщення працюють', 'Так виглядатиме попередження про відключення.', 'test');
     }
+  } else if (t.dataset.original) {
+    if (!showOriginal.delete(t.dataset.original)) showOriginal.add(t.dataset.original);
+    renderNews(Date.now());
   } else if (t.dataset.action === 'more-news') {
     state.newsLimit += NEWS_PAGE;
     renderNews(Date.now());
@@ -739,7 +766,7 @@ document.addEventListener('change', (e) => {
     state[pref] = e.target.checked;
     store.set(`gpv.${pref}`, state[pref]);
     if (pref === 'notifyOn') checkReminders(Date.now());
-    syncPush();
+    if (pref !== 'translate') syncPush(); // переклад — справа лише цього пристрою, серверу про нього знати не треба
   } else if (source) {
     state.sourcesOn = { ...state.sourcesOn, [source]: e.target.checked };
     store.set('gpv.sources', state.sourcesOn);
