@@ -7,7 +7,7 @@ export const TELEGRAM_BOT = '';
 // Власний сервер (папка worker/, безкоштовний Cloudflare Worker), напр. 'https://svitlo.<ваш-субдомен>.workers.dev'.
 // Він надсилає push-сповіщення, навіть коли застосунок закрито (на iPhone теж), і завантажує для застосунку
 // сторінки hoe.com.ua та новинних сайтів. Порожній рядок: сервера немає, застосунок працює через LIVE_RELAY.
-export const SERVER_URL = 'https://svitlo.denchikc05.workers.dev';
+export const SERVER_URL = 'https://svitlo.sitessssssss.workers.dev';
 
 // Публічний ключ сервера для push-сповіщень (VAPID). Його друкує `npm run keys` у папці worker/.
 export const VAPID_PUBLIC_KEY = 'BFkmFnt6rx2Xc0eyx_G-HeYIRaqsTy5aF1072gtaDQzFmRMGCNyznwixUZzoEes8xtyo5pkEVi62b_nrBvus9ik';
