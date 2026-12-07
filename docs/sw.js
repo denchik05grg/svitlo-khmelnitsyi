@@ -1,7 +1,8 @@
-// Service worker: робота офлайн (останній завантажений графік) і показ сповіщень на Android.
-const CACHE = 'gpv-v2';
+// Service worker: робота офлайн (останній завантажений графік), push-сповіщення від сервера і показ сповіщень на Android.
+const CACHE = 'gpv-v3';
 const SHELL = [
-  './', './index.html', './style.css', './app.js', './logic.js', './parser.js', './config.js', './manifest.webmanifest',
+  './', './index.html', './style.css', './app.js', './logic.js', './parser.js', './config.js', './news.js', './push.js',
+  './sources.js', './manifest.webmanifest',
   './fonts/onest-cyrillic.woff2', './fonts/onest-latin.woff2',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
 ];
@@ -43,12 +44,27 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
+// Push від сервера (worker/). iPhone вимагає показати сповіщення на кожен push, тому показуємо завжди.
+self.addEventListener('push', (event) => {
+  let data = {};
+  try { data = event.data?.json() ?? {}; } catch { data = { body: event.data?.text() ?? '' }; }
+  event.waitUntil(self.registration.showNotification(data.title || 'Графік світла', {
+    body: data.body || '',
+    tag: data.tag,
+    icon: 'icons/icon-192.png',
+    badge: 'icons/icon-192.png',
+    lang: 'uk',
+    data: { url: data.url || './' },
+  }));
+});
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const target = new URL(event.notification.data?.url || './', self.registration.scope).href;
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
       for (const win of windows) if ('focus' in win) return win.focus();
-      return self.clients.openWindow('./');
+      return self.clients.openWindow(target);
     }),
   );
 });

@@ -1,6 +1,9 @@
-import { LIVE_RELAY, TELEGRAM_BOT } from './config.js?v=2';
-import * as L from './logic.js?v=2';
-import { parseSchedule } from './parser.js?v=2';
+import { LIVE_RELAY, SERVER_URL, TELEGRAM_BOT } from './config.js?v=3';
+import * as L from './logic.js?v=3';
+import { NewsFeed, NEWS_HOURS } from './news.js?v=3';
+import { parseSchedule } from './parser.js?v=3';
+import * as Push from './push.js?v=3';
+import { NEWS_GROUPS, SOURCES, telegramName } from './sources.js?v=3';
 
 const SOURCE_URL = 'https://hoe.com.ua/page/pogodinni-vidkljuchennja';
 const SAVED_URL = 'data/schedule.json';
@@ -8,6 +11,9 @@ const REFRESH_MS = 5 * 60_000; // як часто звіряти графік, �
 const RETRY_MS = 2 * 60_000;   // коли пробувати ще раз, якщо звірити не вдалося
 const TICK_MS = 15_000;        // як часто оновлювати відлік і перевіряти сповіщення
 const LEAD_OPTIONS = [15, 30, 60, 0];
+const VIEWS = ['power', 'news', 'settings'];
+const NEWS_PAGE = 60;
+const GROUP_NAMES = Object.fromEntries(NEWS_GROUPS);
 
 // ------------------------------------------------------------ збереження в браузері
 const store = {
@@ -18,11 +24,12 @@ const store = {
     } catch { return fallback; }
   },
   set(key, value) {
-    try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* приватний режим тощо */ }
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* приватний режим, переповнення тощо */ }
   },
 };
 
 const state = {
+  view: 'power',
   data: L.mergeSources([store.get('gpv.data', null)], L.kyivDate(Date.now())), // {days, asOf} або null
   check: 'running', // звірка з hoe.com.ua: running | ok | failed
   loading: false,
@@ -35,6 +42,12 @@ const state = {
   notifyOn: store.get('gpv.notifyOn', false),
   notifyChanges: store.get('gpv.notifyChanges', true),
   installPrompt: null,
+  push: { status: 'unknown', sub: null, error: '' }, // unknown (ще не перевірено) | off | on | busy | error
+  newsGroup: store.get('gpv.newsGroup', 'all'),
+  newsLimit: NEWS_PAGE,
+  sourcesOn: store.get('gpv.sources', {}),
+  ownChannels: store.get('gpv.ownChannels', []),
+  nudgeHidden: store.get('gpv.nudgeHidden', false),
 };
 
 // Посилання виду ?q=3.1 або ?q=2.2,3.1 одразу обирає підчерги (зручно, щоб поділитися)
@@ -42,7 +55,7 @@ const fromUrl = (new URLSearchParams(location.search).get('q') ?? '').split(',')
 if (fromUrl.length) {
   state.subqueues = L.SUBQUEUES.filter((sq) => fromUrl.includes(sq));
   store.set('gpv.subqueues', state.subqueues);
-  history.replaceState(null, '', location.pathname);
+  history.replaceState(null, '', location.pathname + location.hash);
 }
 
 const $ = (sel) => document.querySelector(sel);
@@ -52,7 +65,9 @@ const isInstalled = () => navigator.standalone === true
   || ['standalone', 'minimal-ui', 'fullscreen'].some((mode) => matchMedia(`(display-mode: ${mode})`).matches);
 const notifSupported = 'Notification' in window;
 const canNotify = () => notifSupported && Notification.permission === 'granted';
+const pushActive = () => state.push.status === 'on';
 const hasQueues = (day) => Object.keys(day?.queues ?? {}).length > 0;
+const prefs = () => ({ subqueues: state.subqueues, leadMin: state.leadMin, notifyOn: state.notifyOn, notifyChanges: state.notifyChanges });
 
 // Перемальовує блок лише тоді, коли він змінився, щоб не збивати фокус і читання з екрана
 const painted = new Map();
@@ -62,11 +77,10 @@ function put(sel, html) {
   $(sel).innerHTML = html;
 }
 
-function dayWord(isoDate, nowMs = Date.now()) {
-  const today = L.kyivDate(nowMs);
-  if (isoDate === today) return 'сьогодні';
-  if (isoDate === L.addDays(today, 1)) return 'завтра';
-  return L.fmtDay(isoDate, { capital: false });
+/** «11:00–18:00», а для інтервалу, що закінчується опівночі, «22:00–24:00». */
+function spanText(s, e) {
+  const end = L.kyivHM(e);
+  return `${L.kyivHM(s)}–${end === '00:00' && L.kyivDate(e) !== L.kyivDate(s) ? '24:00' : end}`;
 }
 
 // ------------------------------------------------------------ шкали доби
@@ -85,12 +99,15 @@ function segments(intervals) {
 }
 
 const barLabel = (intervals) => (intervals.length ? `Без світла: ${intervals.map(L.fmtInterval).join(', ')}` : 'Відключень немає');
+const pct = (min) => `${(min / 14.4).toFixed(3)}%`;
 
-function bar(intervals, nowMin, slim = false) {
-  const parts = segments(intervals).map(([s, e, out]) =>
-    `<i${out ? ' class="out"' : ''} style="left:calc(${(s / 14.4).toFixed(3)}% + 1px);width:calc(${((e - s) / 14.4).toFixed(3)}% - 2px)" title="${L.fmtInterval([s, e])} ${out ? 'без світла' : 'світло є'}"></i>`).join('');
-  const now = nowMin == null ? '' : `<span class="now" style="left:${(nowMin / 14.4).toFixed(3)}%"></span>`;
-  return `<div class="bar${slim ? ' slim' : ''}" role="img" aria-label="${esc(barLabel(intervals))}">${parts}${now}</div>`;
+function timeline(intervals, nowMin, slim = false) {
+  const outs = intervals.map(([s, e]) => {
+    const end = Math.min(1440, e);
+    return `<i style="left:${pct(s)};width:${pct(end - s)}" title="${L.fmtInterval([s, end])} без світла"></i>`;
+  }).join('');
+  const now = nowMin == null ? '' : `<span class="tl-now" style="left:${pct(nowMin)}">${slim ? '' : `<em>${L.fmtMin(nowMin)}</em>`}</span>`;
+  return `<div class="tl${slim ? ' slim' : ''}" role="img" aria-label="${esc(barLabel(intervals))}"><div class="tl-track">${outs}</div>${now}</div>`;
 }
 
 const TICKS = `<div class="ticks" aria-hidden="true">${[0, 6, 12, 18, 24].map((h) => `<span style="left:${h / 0.24}%">${h}</span>`).join('')}</div>`;
@@ -98,39 +115,63 @@ const LEGEND = '<div class="legend"><span><i></i>світло є</span><span><i 
 
 /** Циферблат на 24 години: північ угорі, полудень унизу. */
 function dial(intervals, nowMin) {
-  const C = 180, R = 138;
+  const C = 180, R = 134;
   const point = (min, r) => {
     const a = (min / 1440) * 2 * Math.PI - Math.PI / 2;
     return [C + r * Math.cos(a), C + r * Math.sin(a)].map((v) => v.toFixed(2));
   };
   const parts = segments(intervals);
-  const ring = parts.length === 1
-    ? `<circle class="full ${parts[0][2] ? 'out' : 'lit'}" cx="${C}" cy="${C}" r="${R}"/>`
-    : parts.map(([s, e, out]) => {
-      const a = s + 2, b = e - 2; // проміжок між відрізками
-      return `<path class="${out ? 'out' : 'lit'}" d="M${point(a, R)} A${R} ${R} 0 ${b - a > 720 ? 1 : 0} 1 ${point(b, R)}"/>`;
-    }).join('');
+  const arc = ([s, e, out]) => {
+    if (parts.length === 1) return `<circle class="${out ? 'out' : 'lit'}" cx="${C}" cy="${C}" r="${R}"/>`;
+    const a = s + 3, b = e - 3; // невеликий проміжок між відрізками
+    if (b <= a) return '';
+    return `<path class="${out ? 'out' : 'lit'}" d="M${point(a, R)} A${R} ${R} 0 ${b - a > 720 ? 1 : 0} 1 ${point(b, R)}"/>`;
+  };
+  const ticks = Array.from({ length: 24 }, (_, h) => {
+    const major = h % 6 === 0;
+    const [x1, y1] = point(h * 60, major ? 152 : 154), [x2, y2] = point(h * 60, 160);
+    return `<line class="${major ? 'major' : ''}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+  }).join('');
   const labels = [0, 6, 12, 18].map((h) => {
-    const [x, y] = point(h * 60, 166);
+    const [x, y] = point(h * 60, 172);
     return `<text x="${x}" y="${y}">${h}</text>`;
   }).join('');
   const [mx, my] = point(nowMin, R);
-  return `<svg viewBox="0 0 360 360" role="img" aria-label="${esc(barLabel(intervals))}">${ring}${labels}<circle class="marker" cx="${mx}" cy="${my}" r="12"/></svg>`;
+  return `<svg viewBox="0 0 360 360" role="img" aria-label="${esc(barLabel(intervals))}">
+    <defs><filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="7" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
+    <circle class="track" cx="${C}" cy="${C}" r="${R}"/>
+    <g class="ticks-g">${ticks}</g>${labels}
+    <g class="outs">${parts.filter((p) => p[2]).map(arc).join('')}</g>
+    <g class="lits">${parts.filter((p) => !p[2]).map(arc).join('')}</g>
+    <circle class="halo" cx="${mx}" cy="${my}" r="15"/><circle class="marker" cx="${mx}" cy="${my}" r="11"/></svg>`;
 }
 
-// ------------------------------------------------------------ верх екрана
+// ------------------------------------------------------------ вибір підчерги
+const chipsHtml = () => `<div class="chips" role="group" aria-label="Підчерги">${L.SUBQUEUES.map((sq) =>
+  `<button type="button" class="chip" data-sq="${sq}" aria-pressed="${state.subqueues.includes(sq)}">${sq}</button>`).join('')}</div>`;
+
+function renderPickers() {
+  const showHero = !state.subqueues.length || state.editing;
+  $('#hero-picker').hidden = !showHero;
+  put('#hero-picker', !showHero ? '' : `<div class="hero-picker-head"><h1>${state.subqueues.length ? 'Мої підчерги' : 'Оберіть свою підчергу'}</h1>
+    ${state.subqueues.length ? '<button type="button" class="pill-btn strong" data-action="done">Готово</button>' : ''}</div>${chipsHtml()}
+    <p class="hero-hint">Не знаєте свою? <a href="https://hoe.com.ua/shutdown/queue" target="_blank" rel="noopener">Знайдіть за адресою</a></p>`);
+  put('#settings-picker', chipsHtml());
+}
+
+// ------------------------------------------------------------ верх екрана «Світло»
 function renderStage(nowMs) {
   const sqs = state.subqueues;
   if (!sqs.includes(state.active)) state.active = sqs[0] ?? null;
   const sq = state.active;
-  const edit = `<button type="button" class="stage-btn edit" data-action="edit" aria-expanded="${state.editing}">Змінити</button>`;
-  put('#mine', !sq ? '' : sqs.length === 1
-    ? `<strong>Підчерга ${sq}</strong>${edit}`
-    : sqs.map((x) => `<button type="button" class="stage-btn" data-active="${x}" aria-pressed="${x === sq}" aria-label="Підчерга ${x}">${x}</button>`).join('') + edit);
+  const edit = `<button type="button" class="pill-btn ghost" data-action="edit" aria-expanded="${state.editing}">${state.editing ? 'Сховати' : 'Змінити'}</button>`;
+  put('#mine', !sq ? '' : (sqs.length === 1
+    ? `<span class="pill-label">Підчерга <b>${sq}</b></span>`
+    : sqs.map((x) => `<button type="button" class="pill-btn" data-active="${x}" aria-pressed="${x === sq}" aria-label="Підчерга ${x}">${x}</button>`).join('')) + edit);
 
-  let mode = 'none', html, spoken = '';
+  let mode = 'none', html = '', spoken = '';
   if (!sq) {
-    html = message('Коли вимкнуть світло?', 'Оберіть свою підчергу, і тут буде відлік до наступного відключення.');
+    html = '';
   } else if (!state.data) {
     html = state.loading
       ? message('Завантажую графік…', '')
@@ -152,9 +193,18 @@ function renderStage(nowMs) {
         count = `<div class="dial-sub">${action} через</div><div class="dial-count">${L.durationParts(left).map(([n, unit]) => `<b>${n}</b><span>${unit}</span>`).join('')}</div>`;
         sub = L.when(target, nowMs);
       }
-      const intervals = L.getDay(state.data, L.kyivDate(nowMs)).queues[sq] ?? [];
+      const todayIso = L.kyivDate(nowMs);
+      const intervals = L.getDay(state.data, todayIso).queues[sq] ?? [];
+      const outages = L.mergedOutages(state.data, sq);
+      const after = outages.find(([s]) => s > (st.kind === 'off' ? st.until : nowMs));
+      const total = L.totalMinutes(intervals);
+      const afterDay = after && L.dayWord(L.kyivDate(after[0]), nowMs);
+      const stats = `<div class="hero-stats">
+        <div><span>${st.kind === 'off' ? 'Потім без світла' : 'Далі без світла'}</span><b>${after
+          ? `${afterDay === 'сьогодні' ? '' : `<span class="nw">${afterDay}</span> `}<span class="nw">${spanText(after[0], after[1])}</span>` : 'не заплановано'}</b></div>
+        <div><span>Сьогодні без світла</span><b>${total ? L.fmtDuration(total) : 'жодного разу'}</b></div></div>`;
       html = `<div class="dial">${dial(intervals, L.kyivMinutes(nowMs))}<div class="dial-text">
-        <div class="dial-state">${title}</div>${count}<div class="dial-sub">${sub}</div></div></div>`;
+        <div class="state-pill"><i></i>${title}</div>${count}<div class="dial-sub strong">${sub}</div></div></div>${stats}`;
       spoken = `Підчерга ${sq}. ${title}. ${target ? `${action} ${sub}` : sub}.`;
     }
   }
@@ -162,32 +212,36 @@ function renderStage(nowMs) {
   put('#live', spoken);
   const stage = $('#stage');
   if (stage.dataset.state !== mode) stage.dataset.state = mode;
-  $('meta[name="theme-color"]').content = getComputedStyle(stage).getPropertyValue('--stage-edge').trim();
 }
 
-const message = (title, text) => `<div class="stage-message"><h1>${esc(title)}</h1><p>${esc(text)}</p></div>`;
+const message = (title, text) => `<div class="stage-message"><h1>${esc(title)}</h1>${text ? `<p>${esc(text)}</p>` : ''}</div>`;
 
 function renderFresh(nowMs) {
   let text = '';
-  const saved = state.data && `${dayWord(L.kyivDate(state.data.asOf), nowMs)} ${L.atTime(L.kyivHM(state.data.asOf))}`;
-  if (state.check === 'running') text = state.data ? 'Звіряю з hoe.com.ua…' : '';
-  else if (state.check === 'ok') text = `${state.active ? 'За графіком. ' : ''}Звірено з hoe.com.ua ${saved}`;
+  const saved = state.data && `${L.dayWord(L.kyivDate(state.data.asOf), nowMs)} ${L.atTime(L.kyivHM(state.data.asOf))}`;
+  if (!state.active) text = '';
+  else if (state.check === 'running') text = state.data ? 'Звіряю з hoe.com.ua…' : '';
+  else if (state.check === 'ok') text = `За графіком. Звірено з hoe.com.ua ${saved}`;
   else if (state.data) text = `${navigator.onLine ? 'Не вдалося звірити з hoe.com.ua.' : 'Немає інтернету.'} Графік збережено ${saved}`;
   put('#fresh', esc(text));
 }
 
-// ------------------------------------------------------------ картки
-function renderPicker() {
-  const empty = !state.subqueues.length;
-  $('#picker').hidden = !empty && !state.editing;
-  $('#pick-done').hidden = empty;
-  const chips = $('#chips');
-  if (!chips.children.length) {
-    chips.innerHTML = L.SUBQUEUES.map((sq) => `<button type="button" class="chip" data-sq="${sq}">${sq}</button>`).join('');
+function renderNudge() {
+  let html = '';
+  if (!state.nudgeHidden && state.subqueues.length) {
+    const close = '<button type="button" class="nudge-close" data-action="hide-nudge" aria-label="Сховати">×</button>';
+    if (isIOS && !isInstalled()) {
+      html = `<div class="nudge"><div><b>Сповіщення на iPhone</b><p>Додайте застосунок на початковий екран: «Поділитися» → «На початковий екран», і відкрийте його з іконки.</p></div>${close}</div>`;
+    } else if (notifSupported && (Notification.permission === 'default'
+      || (Notification.permission === 'granted' && Push.pushSupported() && state.push.status === 'off'))) {
+      html = `<div class="nudge"><div><b>Попереджати про відключення?</b><p>Надішлю сповіщення за ${L.fmtDuration(state.leadMin || 30)} до відключення${Push.pushConfigured ? ', навіть коли застосунок закрито' : ''}.</p>
+        <button type="button" class="btn small primary-solid" data-action="enable">Увімкнути</button></div>${close}</div>`;
+    }
   }
-  for (const chip of chips.children) chip.setAttribute('aria-pressed', state.subqueues.includes(chip.dataset.sq));
+  put('#nudge', html);
 }
 
+// ------------------------------------------------------------ картки «Світло»
 function selectedDate(nowMs) {
   const today = L.kyivDate(nowMs);
   return state.tab === 'tomorrow' ? L.addDays(today, 1) : today;
@@ -199,9 +253,9 @@ function slot([s, e], dayIso, nowMs, isToday, isNext) {
   const start = L.kyivTime(dayIso, s), end = L.kyivTime(dayIso, e);
   let cls = '', note = '';
   if (isToday && end <= nowMs) { cls = 'past'; note = 'минуло'; }
-  else if (isToday && start <= nowMs) { cls = 'current'; note = `ще ${L.fmtDuration(Math.ceil((end - nowMs) / 60_000))}`; }
+  else if (isToday && start <= nowMs) { cls = 'current'; note = `зараз · ще ${L.fmtDuration(Math.ceil((end - nowMs) / 60_000))}`; }
   else if (isToday) { cls = isNext ? 'soon' : ''; note = L.fmtIn(start, nowMs); }
-  return `<li class="${cls}"><div><b>${L.fmtInterval([s, e])}</b><small>${L.fmtDuration(e - s)}</small></div><span>${note}</span></li>`;
+  return `<li class="${cls}"><span class="slot-dot" aria-hidden="true"></span><div class="slot-time"><b>${L.fmtInterval([s, e])}</b><small>${L.fmtDuration(e - s)}</small></div>${note ? `<span class="slot-note">${note}</span>` : ''}</li>`;
 }
 
 function renderDay(nowMs) {
@@ -213,11 +267,11 @@ function renderDay(nowMs) {
   const day = L.getDay(state.data, iso);
   if (!hasQueues(day)) {
     const missing = `Графік на ${L.fmtDay(iso, { capital: false })} ще не опублікували на hoe.com.ua.`;
-    put('#day', `<p class="muted">${!state.data && state.loading ? 'Завантажую…' : esc(day ? day.text : missing)}</p>`);
+    put('#day', `<p class="empty">${!state.data && state.loading ? 'Завантажую…' : esc(day ? day.text : missing)}</p>`);
     return;
   }
   if (!state.subqueues.length) {
-    put('#day', '<p class="muted">Оберіть підчергу, щоб побачити свої відключення.</p>');
+    put('#day', '<p class="empty">Оберіть підчергу, щоб побачити свої відключення.</p>');
     return;
   }
   const isToday = iso === today;
@@ -225,11 +279,11 @@ function renderDay(nowMs) {
   put('#day', state.subqueues.map((sq) => {
     const intervals = day.queues[sq] ?? [];
     const summary = intervals.length
-      ? `${intervals.length} ${outagesWord(intervals.length)}, разом ${L.fmtDuration(L.totalMinutes(intervals))}` : 'Відключень немає';
+      ? `${intervals.length} ${outagesWord(intervals.length)} · ${L.fmtDuration(L.totalMinutes(intervals))}` : 'Відключень немає';
     const next = intervals.findIndex(([s]) => L.kyivTime(iso, s) > nowMs);
     const list = intervals.length
       ? `<ul class="slots">${intervals.map((i, n) => slot(i, iso, nowMs, isToday, n === next)).join('')}</ul>` : '';
-    return `<div class="queue"><div class="queue-head"><strong>Підчерга ${sq}</strong><span>${summary}</span></div>${bar(intervals, nowMin)}${TICKS}${list}</div>`;
+    return `<div class="queue"><div class="queue-head"><strong>Підчерга ${sq}</strong><span>${summary}</span></div>${timeline(intervals, nowMin)}${TICKS}${list}</div>`;
   }).join('') + LEGEND);
 }
 
@@ -238,30 +292,45 @@ function renderAll(nowMs) {
   const day = L.getDay(state.data, iso);
   put('#all-date', esc(L.fmtDay(iso)));
   if (!hasQueues(day)) {
-    put('#all', `<p class="muted">${!state.data && state.loading ? 'Завантажую…' : 'Графіка на цей день поки немає.'}</p>`);
+    put('#all', `<p class="empty">${!state.data && state.loading ? 'Завантажую…' : 'Графіка на цей день поки немає.'}</p>`);
     return;
   }
   const nowMin = iso === L.kyivDate(nowMs) ? L.kyivMinutes(nowMs) : null;
   const rows = L.SUBQUEUES.filter((sq) => sq in day.queues).map((sq) => {
     const intervals = day.queues[sq];
-    return `<div class="all-row${state.subqueues.includes(sq) ? ' mine-row' : ''}"><b>${sq}</b><div>${bar(intervals, nowMin, true)}
+    return `<div class="all-row${state.subqueues.includes(sq) ? ' mine-row' : ''}"><b>${sq}</b><div>${timeline(intervals, nowMin, true)}
       <small>${intervals.map((i) => `<span>${L.fmtInterval(i)}</span>`).join(', ') || 'без відключень'}</small></div></div>`;
   }).join('');
   put('#all', `<div class="all-row head"><span></span>${TICKS}</div>${rows}${LEGEND}`);
 }
 
+// ------------------------------------------------------------ «Налаштування»
 function renderNotify() {
   let perm;
   if (!notifSupported) {
-    perm = `<p class="muted">${isIOS && !isInstalled()
-      ? 'На iPhone сповіщення працюють лише у встановленому застосунку: «Поділитися» → «На початковий екран», потім відкрийте його звідти.'
-      : 'Цей браузер не підтримує сповіщення.'}</p>`;
-  } else if (Notification.permission === 'granted') {
-    perm = '<div class="perm-row"><strong>Увімкнено</strong><button type="button" class="btn small" data-action="test">Перевірити</button></div>';
+    perm = isIOS && !isInstalled()
+      ? `<div class="steps"><p><b>На iPhone сповіщення працюють лише у встановленому застосунку:</b></p>
+          <ol><li>Натисніть «Поділитися» <span aria-hidden="true">⎋</span> внизу Safari.</li><li>Оберіть «На початковий екран».</li>
+          <li>Відкрийте застосунок з іконки й увімкніть сповіщення тут.</li></ol></div>`
+      : '<p class="muted">Цей браузер не підтримує сповіщення.</p>';
   } else if (Notification.permission === 'denied') {
-    perm = '<p class="warn">Сповіщення заборонені. Дозвольте їх у налаштуваннях сайту в браузері.</p>';
-  } else {
+    perm = `<p class="warn">Сповіщення заборонені. Дозвольте їх у налаштуваннях ${isIOS ? 'iPhone: Параметри → Сповіщення → Графік світла' : 'сайту в браузері'}.</p>`;
+  } else if (Notification.permission === 'default') {
     perm = '<button type="button" class="btn primary" data-action="enable">Увімкнути сповіщення</button>';
+  } else if (Push.pushSupported()) {
+    const { status, error } = state.push;
+    if (status === 'on') {
+      perm = `<div class="perm-row"><div><strong class="ok-dot">Увімкнено</strong><small>Приходять, навіть коли застосунок закрито</small></div>
+        <div class="row-btns"><button type="button" class="btn small" data-action="test">Перевірити</button>
+        <button type="button" class="btn small ghost" data-action="push-off">Вимкнути</button></div></div>`;
+    } else if (status === 'busy' || status === 'unknown') {
+      perm = `<p class="muted">${status === 'busy' ? 'Підключаю сповіщення…' : 'Перевіряю сповіщення…'}</p>`;
+    } else {
+      perm = `${status === 'error' ? `<p class="warn">Не вдалося підключити сповіщення: ${esc(error)}</p>` : ''}
+        <button type="button" class="btn primary" data-action="push-on">Увімкнути сповіщення</button>`;
+    }
+  } else {
+    perm = '<div class="perm-row"><div><strong class="ok-dot">Увімкнено</strong><small>Поки застосунок відкритий або згорнутий</small></div><button type="button" class="btn small" data-action="test">Перевірити</button></div>';
   }
   put('#perm', perm);
   put('#leads', LEAD_OPTIONS.map((n) =>
@@ -269,32 +338,157 @@ function renderNotify() {
   for (const input of document.querySelectorAll('[data-pref]')) input.checked = state[input.dataset.pref];
 
   const bot = TELEGRAM_BOT
-    ? ` На заблокований телефон попередження надсилає <a href="https://t.me/${esc(TELEGRAM_BOT)}" target="_blank" rel="noopener">Telegram-бот</a>.` : '';
-  put('#notify-hint', `Сповіщення приходять, поки застосунок відкритий або згорнутий. Якщо його закрити, вони не надійдуть.${bot}`);
+    ? ` Ще можна підписатися на <a href="https://t.me/${esc(TELEGRAM_BOT)}" target="_blank" rel="noopener">Telegram-бота</a>.` : '';
+  const hint = Push.pushSupported() || (Push.pushConfigured && isIOS && !isInstalled())
+    ? `Сервер стежить за графіком і надсилає попередження сам, тож застосунок можна закривати.${bot}`
+    : `Сповіщення приходять, поки застосунок відкритий або згорнутий. Якщо його закрити, вони не надійдуть: тоді нагадає лише календар нижче.${bot}`;
+  put('#notify-hint', hint);
+}
 
+function renderCalendar() {
   const rows = state.subqueues.map((sq) => {
     const url = new URL(`calendar/${sq}.ics`, location.href).href;
-    return `<div class="cal-row"><strong>Підчерга ${sq}</strong><div>
+    return `<div class="cal-row"><strong>Підчерга ${sq}</strong><div class="row-btns">
       <a class="btn small" href="${esc(url.replace(/^https?:/, 'webcal:'))}">Підписатися</a>
-      <button type="button" class="btn small" data-copy="${esc(url)}" title="Скопіювати посилання на календар">Копіювати</button></div></div>`;
+      <button type="button" class="btn small ghost" data-copy="${esc(url)}" title="Скопіювати посилання на календар">Копіювати</button></div></div>`;
   }).join('') || '<p class="muted">Спершу оберіть підчергу.</p>';
-  put('#calendar', `<p class="hint">Календар нагадає за 30 хв, навіть коли застосунок закрито. Але зміни графіка потрапляють у нього
+  put('#calendar', `<p class="hint first">Календар на телефоні нагадає за 30 хв, навіть коли застосунок закрито. Але зміни графіка потрапляють у нього
     із затримкою, іноді до доби, тому точний час звіряйте тут.</p>${rows}`);
 }
 
+// ------------------------------------------------------------ новини: джерела
+const allSources = () => [...SOURCES, ...state.ownChannels];
+const sourceById = new Map();
+const isOn = (src) => src.group === 'own' || (state.sourcesOn[src.id] ?? src.on);
+const enabledSources = () => allSources().filter(isOn);
+
+function hue(id) {
+  let h = 0;
+  for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return h;
+}
+
+function renderSources() {
+  const groups = NEWS_GROUPS.filter(([id]) => id !== 'all' && (id !== 'own' || state.ownChannels.length));
+  put('#sources', groups.map(([group, title]) => `<div class="src-group"><h3>${esc(title)}</h3>${allSources().filter((s) => s.group === group).map((s) => `
+    <label class="switch src"><span class="src-name"><i class="src-badge" style="--h:${hue(s.id)}">${esc(s.name.replace(/^(The |@)/, '')[0])}</i>${esc(s.name)}<small>${s.tg ? 'Telegram' : 'RSS'}</small></span>
+    ${s.group === 'own'
+      ? `<button type="button" class="btn small ghost" data-remove="${esc(s.id)}" aria-label="Прибрати ${esc(s.name)}">Прибрати</button>`
+      : `<input type="checkbox" role="switch" data-source="${esc(s.id)}"${isOn(s) ? ' checked' : ''}>`}</label>`).join('')}</div>`).join(''));
+}
+
+// ------------------------------------------------------------ новини: стрічка
+async function fetchText(url) {
+  if (SERVER_URL) return (await request(`${SERVER_URL.replace(/\/$/, '')}/proxy?url=${encodeURIComponent(url)}`)).text();
+  if (!LIVE_RELAY) throw new Error('немає посередника');
+  const res = await request(LIVE_RELAY + url, { 'x-return-format': 'html', 'x-no-cache': 'true' });
+  return res.text();
+}
+
+const feed = new NewsFeed({
+  fetchText,
+  load: () => store.get('gpv.news', null),
+  save: (cache) => store.set('gpv.news', cache),
+  onChange: () => { if (state.view === 'news') renderNews(Date.now()); },
+});
+
+const openNews = new Set();
+
+function newsItem(item, nowMs) {
+  const src = sourceById.get(item.src);
+  if (!src) return '';
+  const open = openNews.has(item.id) ? ' open' : '';
+  return `<details class="news-item" data-id="${esc(item.id)}"${open}><summary>
+    <div class="news-meta"><i class="src-badge" style="--h:${hue(src.id)}">${esc(src.name.replace(/^(The |@)/, '')[0])}</i><b>${esc(src.name)}</b><time>${esc(L.ago(item.time, nowMs))}</time></div>
+    <div class="news-main"><div><h3>${esc(item.title)}</h3>${item.text ? `<p>${esc(item.text)}</p>` : ''}</div>
+    ${item.img ? `<img src="${esc(item.img)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}</div>
+  </summary>${item.link ? `<a class="news-link" href="${esc(item.link)}" target="_blank" rel="noopener">Відкрити в ${src.tg ? 'Telegram' : 'джерелі'} ↗</a>` : ''}</details>`;
+}
+
+function renderNews(nowMs) {
+  for (const s of allSources()) sourceById.set(s.id, s);
+  const groups = NEWS_GROUPS.filter(([id]) => id !== 'own' || state.ownChannels.length);
+  if (!groups.some(([id]) => id === state.newsGroup)) state.newsGroup = 'all';
+  put('#news-groups', groups.map(([id, label]) =>
+    `<button type="button" data-group="${id}" aria-pressed="${state.newsGroup === id}">${label}</button>`).join(''));
+
+  const enabled = enabledSources();
+  const visible = state.newsGroup === 'all' ? enabled : enabled.filter((s) => s.group === state.newsGroup);
+  const items = feed.items(visible, nowMs);
+  const failed = feed.failed(visible);
+  const updated = feed.updatedAt(visible);
+
+  let status = feed.busy ? 'Оновлюю…' : '';
+  if (!feed.busy && updated) status = `${items.length} за ${NEWS_HOURS} год · оновлено ${L.atTime(L.kyivHM(updated))}`;
+  if (failed.length) status += `${status ? ' · ' : ''}не відповіли: ${failed.map((s) => s.name).join(', ')}`;
+  put('#news-status', esc(status));
+
+  if (!visible.length) {
+    put('#news-list', '<p class="empty">Усі джерела цього розділу вимкнено. Увімкніть їх у <a href="#settings">налаштуваннях</a>.</p>');
+    return;
+  }
+  if (!items.length) {
+    put('#news-list', `<p class="empty">${feed.busy ? 'Завантажую новини…' : 'Новин поки немає. Натисніть оновлення вгорі.'}</p>`);
+    return;
+  }
+  let html = '', lastDay = '';
+  for (const item of items.slice(0, state.newsLimit)) {
+    const day = L.kyivDate(item.time);
+    if (day !== lastDay) {
+      const word = L.dayWord(day, nowMs);
+      const yesterday = day === L.addDays(L.kyivDate(nowMs), -1);
+      html += `<h2 class="news-day">${yesterday ? 'Вчора' : word[0].toUpperCase() + word.slice(1)}</h2>`;
+      lastDay = day;
+    }
+    html += newsItem(item, nowMs);
+  }
+  if (items.length > state.newsLimit) html += `<button type="button" class="btn more" data-action="more-news">Показати ще ${Math.min(NEWS_PAGE, items.length - state.newsLimit)}</button>`;
+  put('#news-list', html);
+}
+
+function refreshNews(force = false) {
+  const enabled = enabledSources();
+  if (force || feed.needsRefresh(enabled)) feed.refresh(enabled, { force });
+}
+
+// ------------------------------------------------------------ відображення
 function renderLive() {
   const now = Date.now();
-  renderStage(now);
-  renderFresh(now);
-  renderDay(now);
-  renderAll(now);
+  if (state.view === 'power') {
+    renderStage(now);
+    renderFresh(now);
+    renderDay(now);
+    renderAll(now);
+  } else if (state.view === 'news') {
+    renderNews(now);
+  }
 }
 
 function render() {
-  renderPicker();
+  renderPickers();
+  renderNudge();
   renderLive();
   renderNotify();
+  renderCalendar();
+  renderSources();
 }
+
+function showView(view) {
+  state.view = VIEWS.includes(view) ? view : 'power';
+  for (const el of document.querySelectorAll('[data-view]')) el.hidden = el.dataset.view !== state.view;
+  for (const a of document.querySelectorAll('[data-nav]')) {
+    if (a.dataset.nav === state.view) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  }
+  document.body.dataset.view = state.view;
+  render();
+  if (state.view === 'news') refreshNews();
+}
+
+window.addEventListener('hashchange', () => {
+  showView(location.hash.slice(1));
+  window.scrollTo({ top: 0 });
+});
 
 // ------------------------------------------------------------ сповіщення
 async function notify(title, body, tag) {
@@ -330,14 +524,15 @@ function checkScheduleChanges() {
   const { hashes, changes } = L.scheduleChanges(prev, state.data, state.subqueues, L.kyivDate(Date.now()));
   store.set('gpv.hashes', hashes);
   for (const c of changes) {
-    const title = `${c.kind === 'new' ? 'Опубліковано' : 'Змінено'} графік на ${dayWord(c.date)}`;
+    const title = `${c.kind === 'new' ? 'Опубліковано' : 'Змінено'} графік на ${L.dayWord(c.date)}`;
     toast(title);
-    if (state.notifyChanges) notify(title, L.describeDay(L.getDay(state.data, c.date), c.subqueues), `schedule:${c.date}`);
+    // Якщо працюють push-сповіщення, про зміни повідомляє сервер
+    if (state.notifyChanges && !pushActive()) notify(title, L.describeDay(L.getDay(state.data, c.date), c.subqueues), `schedule:${c.date}`);
   }
 }
 
 function checkReminders(nowMs) {
-  if (!state.data || !state.subqueues.length || !canNotify()) return;
+  if (!state.data || !state.subqueues.length || !canNotify() || pushActive()) return;
   const sent = store.get('gpv.notified', {});
   for (const n of L.dueNotifications(state.data, state.subqueues, { leadMin: state.leadMin, notifyOn: state.notifyOn }, nowMs)) {
     if (sent[n.key]) continue;
@@ -348,7 +543,46 @@ function checkReminders(nowMs) {
   store.set('gpv.notified', sent);
 }
 
-// ------------------------------------------------------------ дані
+// Налаштування сповіщень зберігаються й на сервері: передаємо їх після кожної зміни
+let syncTimer;
+function syncPush() {
+  if (!pushActive() || !state.push.sub) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => Push.sync(state.push.sub, prefs()).catch((err) => console.warn('Push: налаштування не збережено', err)), 700);
+}
+
+async function enablePush() {
+  state.push = { status: 'busy', sub: null, error: '' };
+  renderNotify();
+  try {
+    const sub = await Push.subscribe(prefs());
+    state.push = { status: 'on', sub, error: '' };
+    toast('Сповіщення увімкнено');
+  } catch (err) {
+    console.warn('Push не підключено', err);
+    state.push = { status: 'error', sub: null, error: String(err?.message ?? err) };
+  }
+  renderNotify();
+  renderNudge();
+}
+
+async function initPush() {
+  if (!Push.pushSupported() || Notification.permission !== 'granted') return;
+  try {
+    const sub = await Push.getSubscription();
+    // Без підписки показуємо кнопку: iPhone дозволяє підписатися лише після натискання
+    state.push = { status: sub ? 'on' : 'off', sub, error: '' };
+    renderNotify();
+    renderNudge();
+    if (sub) await Push.sync(sub, prefs()); // на випадок, якщо сервер забув підписку
+  } catch (err) {
+    console.warn('Push: не вдалося перевірити підписку', err);
+    state.push = { status: 'off', sub: null, error: '' };
+    renderNotify();
+  }
+}
+
+// ------------------------------------------------------------ дані графіка
 async function request(url, headers) {
   const res = await fetch(url, { cache: 'no-store', headers, signal: AbortSignal.timeout?.(20_000) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -361,12 +595,11 @@ async function fetchSaved() {
   return { days: json.days, asOf: Date.parse(json.updated_at) };
 }
 
-/** Поточна сторінка hoe.com.ua через посередника. */
+/** Поточна сторінка hoe.com.ua через сервер або посередника. */
 async function fetchFromSource() {
-  if (!LIVE_RELAY) throw new Error('посередника вимкнено в config.js');
+  if (!SERVER_URL && !LIVE_RELAY) throw new Error('посередника вимкнено в config.js');
   const asOf = Date.now();
-  const res = await request(LIVE_RELAY + SOURCE_URL, { 'x-no-cache': 'true', 'x-return-format': 'html' });
-  const days = parseSchedule(await res.text(), L.kyivDate(asOf));
+  const days = parseSchedule(await fetchText(SOURCE_URL), L.kyivDate(asOf));
   if (!days.length) throw new Error('на сторінці не знайдено графіка');
   return { days, asOf };
 }
@@ -403,6 +636,7 @@ function tick() {
   const now = Date.now();
   if (now >= state.nextLoad) load();
   else renderLive();
+  if (state.view === 'news') refreshNews();
   checkReminders(now);
 }
 
@@ -415,13 +649,14 @@ document.addEventListener('click', async (e) => {
     const sq = t.dataset.sq;
     const adding = !state.subqueues.includes(sq);
     state.subqueues = L.SUBQUEUES.filter((x) => (x === sq ? adding : state.subqueues.includes(x)));
-    state.editing = true; // не ховати вибір, доки не натиснуто «Готово»
+    if (state.view === 'power') state.editing = true; // не ховати вибір, доки не натиснуто «Готово»
     if (adding) state.active = sq;
     store.set('gpv.subqueues', state.subqueues);
     store.set('gpv.active', state.active);
     resetChangeBaseline();
     render();
     checkReminders(Date.now());
+    syncPush();
   } else if (t.dataset.active) {
     state.active = t.dataset.active;
     store.set('gpv.active', state.active);
@@ -429,11 +664,17 @@ document.addEventListener('click', async (e) => {
   } else if (t.dataset.tab) {
     state.tab = t.dataset.tab;
     renderLive();
+  } else if (t.dataset.group) {
+    state.newsGroup = t.dataset.group;
+    state.newsLimit = NEWS_PAGE;
+    store.set('gpv.newsGroup', state.newsGroup);
+    renderNews(Date.now());
   } else if (t.dataset.lead) {
     state.leadMin = Number(t.dataset.lead);
     store.set('gpv.leadMin', state.leadMin);
     renderNotify();
     checkReminders(Date.now());
+    syncPush();
   } else if (t.dataset.copy) {
     try {
       await navigator.clipboard.writeText(t.dataset.copy);
@@ -441,21 +682,49 @@ document.addEventListener('click', async (e) => {
     } catch {
       prompt('Скопіюйте посилання:', t.dataset.copy);
     }
+  } else if (t.dataset.remove) {
+    state.ownChannels = state.ownChannels.filter((s) => s.id !== t.dataset.remove);
+    store.set('gpv.ownChannels', state.ownChannels);
+    feed.forget(t.dataset.remove);
+    renderSources();
   } else if (t.dataset.action === 'edit' || t.dataset.action === 'done') {
     state.editing = t.dataset.action === 'edit' && !state.editing;
     render();
-    if (state.editing) $('#picker').scrollIntoView({ block: 'nearest' });
-  } else if (t.dataset.action === 'enable') {
-    const result = await Notification.requestPermission();
-    renderNotify();
-    if (result === 'granted') {
+  } else if (t.dataset.action === 'hide-nudge') {
+    state.nudgeHidden = true;
+    store.set('gpv.nudgeHidden', true);
+    renderNudge();
+  } else if (t.dataset.action === 'enable' || t.dataset.action === 'push-on') {
+    const result = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+    if (result === 'granted' && Push.pushSupported()) await enablePush();
+    else if (result === 'granted') {
       notify('Сповіщення увімкнено', 'Попереджатиму про відключення вашої підчерги.', 'test');
       checkReminders(Date.now());
     }
+    renderNotify();
+    renderNudge();
+  } else if (t.dataset.action === 'push-off') {
+    await Push.unsubscribe(state.push.sub).catch(() => {});
+    state.push = { status: 'off', sub: null, error: '' };
+    renderNotify();
+    toast('Сповіщення вимкнено');
   } else if (t.dataset.action === 'test') {
-    notify('Сповіщення працюють', 'Так виглядатиме попередження про відключення.', 'test');
+    if (pushActive()) {
+      try {
+        await Push.sendTest(state.push.sub);
+        toast('Надіслано. Сповіщення прийде за кілька секунд');
+      } catch (err) {
+        toast(`Сервер не надіслав сповіщення: ${err.message}`);
+      }
+    } else {
+      notify('Сповіщення працюють', 'Так виглядатиме попередження про відключення.', 'test');
+    }
+  } else if (t.dataset.action === 'more-news') {
+    state.newsLimit += NEWS_PAGE;
+    renderNews(Date.now());
   } else if (t.id === 'refresh') {
-    load({ manual: true });
+    if (state.view === 'news') refreshNews(true);
+    else load({ manual: true });
   } else if (t.id === 'install' && state.installPrompt) {
     const promptEvent = state.installPrompt;
     state.installPrompt = null; // запит можна показати лише раз
@@ -465,11 +734,44 @@ document.addEventListener('click', async (e) => {
 });
 
 document.addEventListener('change', (e) => {
-  const pref = e.target.dataset?.pref;
-  if (!pref) return;
-  state[pref] = e.target.checked;
-  store.set(`gpv.${pref}`, state[pref]);
-  if (pref === 'notifyOn') checkReminders(Date.now());
+  const { pref, source } = e.target.dataset ?? {};
+  if (pref) {
+    state[pref] = e.target.checked;
+    store.set(`gpv.${pref}`, state[pref]);
+    if (pref === 'notifyOn') checkReminders(Date.now());
+    syncPush();
+  } else if (source) {
+    state.sourcesOn = { ...state.sourcesOn, [source]: e.target.checked };
+    store.set('gpv.sources', state.sourcesOn);
+    if (e.target.checked) refreshNews();
+  }
+});
+
+// Стан розгорнутих новин зберігаємо, щоб оновлення стрічки їх не згортало (toggle не спливає, тому capture)
+document.addEventListener('toggle', (e) => {
+  const id = e.target.dataset?.id;
+  if (!id) return;
+  if (e.target.open) openNews.add(id);
+  else openNews.delete(id);
+}, true);
+
+$('#add-channel').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const input = $('#channel-input');
+  const name = telegramName(input.value);
+  if (!name) {
+    toast('Вкажіть канал як @назва або t.me/назва');
+    return;
+  }
+  const id = `tg-${name.toLowerCase()}`;
+  if (!allSources().some((s) => s.id === id || s.tg?.toLowerCase() === name.toLowerCase())) {
+    state.ownChannels = [...state.ownChannels, { id, name: `@${name}`, group: 'own', tg: name }];
+    store.set('gpv.ownChannels', state.ownChannels);
+  }
+  input.value = '';
+  renderSources();
+  toast(`Канал @${name} додано в розділ «Мої»`);
+  refreshNews();
 });
 
 document.addEventListener('visibilitychange', () => {
@@ -477,8 +779,7 @@ document.addEventListener('visibilitychange', () => {
   if (Date.now() > state.nextLoad - REFRESH_MS + 60_000) load(); // звіряли понад хвилину тому
   else tick();
 });
-window.addEventListener('online', () => load());
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderLive);
+window.addEventListener('online', () => { load(); if (state.view === 'news') refreshNews(); });
 
 // ------------------------------------------------------------ встановлення
 // Браузер надсилає beforeinstallprompt лише тоді, коли застосунок ще не встановлено
@@ -500,6 +801,7 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch((err) => console.warn('Service worker не зареєстровано', err));
 }
 
-render();
+showView(location.hash.slice(1));
 load();
+initPush();
 setInterval(tick, TICK_MS);

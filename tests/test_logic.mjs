@@ -76,6 +76,32 @@ const tests = {
     const { days } = L.mergeSources([{ days: fixture('2026-11-30'), asOf: 1 }], '2026-12-01');
     assert.deepEqual(days.map((d) => d.date), ['2026-11-30']);
   },
+  'сервер надсилає кожне попередження рівно один раз'() {
+    const sent = [];
+    // щохвилини з 12:00 до 18:00 за Києвом, як cron на сервері
+    for (let t = at('2026-11-30T10:00:00Z'); t <= at('2026-11-30T16:00:00Z'); t += 60_000) {
+      for (const n of L.notificationsAt(data, ['3.1'], { leadMin: 30, notifyOn: true }, t)) sent.push([L.kyivHM(t), n]);
+    }
+    assert.deepEqual(sent.map(([hm, n]) => `${hm} ${n.key.split(':')[0]}`), ['13:30 warn', '16:55 on']);
+    assert.equal(sent[0][1].title, '⚠️ Підчерга 3.1: через 30 хв відключення');
+    assert.equal(sent[0][1].body, 'Без світла з 14:00 до 17:00');
+    assert.equal(sent[1][1].title, '🟢 Підчерга 3.1: світло зʼявиться о 17:00');
+    assert.equal(sent[0][1].expires, at('2026-11-30T12:00:00Z'));
+    // cron, що спрацював із запізненням, але в межах вікна, теж надсилає
+    assert.equal(L.notificationsAt(data, ['3.1'], { leadMin: 30 }, at('2026-11-30T11:30:30Z'), 120_000).length, 1);
+    assert.equal(L.notificationsAt(data, ['3.1'], { leadMin: 0, notifyOn: false }, at('2026-11-30T11:30:00Z')).length, 0);
+  },
+  'назва дня і давність новини'() {
+    const now = at('2026-11-30T11:40:00Z'); // 13:40
+    assert.equal(L.dayWord('2026-11-30', now), 'сьогодні');
+    assert.equal(L.dayWord('2026-12-01', now), 'завтра');
+    assert.equal(L.dayWord('2026-12-02', now), 'середа, 02.12');
+    assert.equal(L.ago(now - 20_000, now), 'щойно');
+    assert.equal(L.ago(now - 12 * 60_000, now), '12 хв тому');
+    assert.equal(L.ago(now - 3 * 3600_000, now), '3 год тому');
+    assert.equal(L.ago(at('2026-11-30T05:05:00Z'), now), 'сьогодні о 07:05');
+    assert.equal(L.ago(at('2026-11-29T19:30:00Z'), now), 'вчора о 21:30');
+  },
   'тривалість частинами'() {
     assert.deepEqual(L.durationParts(259), [[4, 'год'], [19, 'хв']]);
     assert.deepEqual(L.durationParts(120), [[2, 'год']]);

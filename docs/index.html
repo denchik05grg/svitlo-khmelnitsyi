@@ -4,56 +4,89 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Графік світла · Хмельниччина</title>
-  <meta name="description" content="Графік погодинних відключень електроенергії на Хмельниччині: статус вашої підчерги зараз і попередження перед відключенням. Дані з hoe.com.ua.">
-  <meta name="theme-color" content="#dfe6f3">
+  <meta name="description" content="Графік погодинних відключень електроенергії на Хмельниччині: статус вашої підчерги зараз, попередження перед відключенням і коротка стрічка новин.">
+  <meta name="theme-color" content="#f3f4f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0a0c12" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Графік світла">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preload" href="fonts/onest-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=2">
-  <script type="module" src="app.js?v=2"></script>
+  <link rel="stylesheet" href="style.css?v=3">
+  <script type="module" src="app.js?v=3"></script>
 </head>
 <body>
-  <div id="stage" class="stage" data-state="none">
-    <header class="topbar wrap">
+  <header class="appbar">
+    <div class="appbar-in wrap">
       <div class="brand">
-        <img src="icons/icon.svg" alt="" width="36" height="36">
+        <img src="icons/icon.svg" alt="" width="32" height="32">
         <div><strong>Графік світла</strong><span>Хмельниччина</span></div>
       </div>
       <div class="top-actions">
-        <button id="install" class="stage-btn" type="button" hidden>Встановити</button>
-        <button id="refresh" class="stage-btn icon" type="button" aria-label="Оновити графік" title="Оновити графік">
+        <button id="install" class="icon-btn text" type="button" hidden>Встановити</button>
+        <button id="refresh" class="icon-btn" type="button" aria-label="Оновити" title="Оновити">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4.5V11h-6.5"/></svg>
         </button>
       </div>
-    </header>
+    </div>
+  </header>
 
-    <section class="hero wrap" aria-label="Стан зараз">
-      <div id="mine" class="mine"></div>
-      <div id="dial" class="dial-box"></div>
-      <p id="fresh" class="fresh" role="status"></p>
+  <main class="wrap">
+    <!-- ============ Світло ============ -->
+    <section id="view-power" class="view power" data-view="power" aria-label="Світло">
+      <div class="power-main">
+        <section id="stage" class="stage" data-state="none" aria-label="Стан зараз">
+          <div id="mine" class="mine"></div>
+          <div id="hero-picker" class="hero-picker" hidden></div>
+          <div id="dial" class="dial-box"></div>
+          <p id="fresh" class="fresh" role="status"></p>
+        </section>
+        <p id="live" class="sr-only" aria-live="polite"></p>
+        <div id="nudge"></div>
+      </div>
+
+      <div class="power-side">
+        <section class="card" aria-labelledby="day-title">
+          <div class="card-head">
+            <h2 id="day-title">Відключення</h2>
+            <div id="tabs" class="segmented" role="group" aria-label="День"></div>
+          </div>
+          <div id="day"></div>
+        </section>
+
+        <section class="card" aria-labelledby="all-title">
+          <div class="card-head">
+            <h2 id="all-title">Усі підчерги</h2>
+            <span id="all-date" class="muted small"></span>
+          </div>
+          <div id="all"></div>
+        </section>
+      </div>
     </section>
-    <p id="live" class="sr-only" aria-live="polite"></p>
-  </div>
 
-  <main class="wrap layout">
-    <div class="column">
-      <section id="picker" class="card" aria-labelledby="pick-title" hidden>
-        <div class="card-head">
-          <h2 id="pick-title">Моя підчерга</h2>
-          <button id="pick-done" type="button" class="btn small" data-action="done" hidden>Готово</button>
+    <!-- ============ Новини ============ -->
+    <section id="view-news" class="view news" data-view="news" aria-labelledby="news-title" hidden>
+      <div class="view-head">
+        <div>
+          <h1 id="news-title">Новини</h1>
+          <p id="news-status" class="muted small" role="status"></p>
         </div>
-        <div id="chips" class="chips" role="group" aria-labelledby="pick-title"></div>
-        <p class="hint">Можна обрати кілька. Не знаєте свою підчергу?
+      </div>
+      <div id="news-groups" class="pills" role="group" aria-label="Джерела"></div>
+      <div id="news-list" class="news-list"></div>
+    </section>
+
+    <!-- ============ Налаштування ============ -->
+    <section id="view-settings" class="view settings" data-view="settings" aria-labelledby="settings-title" hidden>
+      <div class="view-head"><h1 id="settings-title">Налаштування</h1></div>
+
+      <section class="card" aria-labelledby="pick-title">
+        <h2 id="pick-title">Моя підчерга</h2>
+        <div id="settings-picker"></div>
+        <p class="hint">Можна обрати кілька. Не знаєте свою?
           <a href="https://hoe.com.ua/shutdown/queue" target="_blank" rel="noopener">Знайдіть її за адресою на hoe.com.ua</a>.</p>
-      </section>
-
-      <section class="card" aria-labelledby="day-title">
-        <div class="card-head">
-          <h2 id="day-title">Відключення</h2>
-          <div id="tabs" class="segmented" role="group" aria-label="День"></div>
-        </div>
-        <div id="day"></div>
       </section>
 
       <section class="card" aria-labelledby="notify-title">
@@ -66,29 +99,50 @@
         <label class="switch"><span>Повідомляти, коли повертається світло</span><input type="checkbox" role="switch" data-pref="notifyOn"></label>
         <label class="switch"><span>Повідомляти про новий або змінений графік</span><input type="checkbox" role="switch" data-pref="notifyChanges"></label>
         <p id="notify-hint" class="hint"></p>
-        <details class="calendar">
-          <summary>Додати відключення в календар</summary>
-          <div id="calendar"></div>
-        </details>
       </section>
-    </div>
 
-    <div class="column">
-      <section class="card" aria-labelledby="all-title">
-        <div class="card-head">
-          <h2 id="all-title">Усі підчерги</h2>
-          <span id="all-date" class="muted"></span>
-        </div>
-        <div id="all"></div>
+      <section class="card" aria-labelledby="cal-title">
+        <h2 id="cal-title">Календар</h2>
+        <div id="calendar"></div>
       </section>
-    </div>
+
+      <section class="card" aria-labelledby="sources-title">
+        <h2 id="sources-title">Джерела новин</h2>
+        <p class="hint first">Світові медіа, незалежні українські та незалежні російськомовні видання (без державних). Пости з рекламою відкидаються.</p>
+        <div id="sources"></div>
+        <form id="add-channel" class="add-channel" autocomplete="off">
+          <label for="channel-input">Додати свій Telegram-канал</label>
+          <div class="add-row">
+            <input id="channel-input" type="text" inputmode="url" placeholder="@channel або t.me/channel" spellcheck="false" autocapitalize="off">
+            <button class="btn" type="submit">Додати</button>
+          </div>
+          <p class="hint">Підходять лише публічні канали.</p>
+        </form>
+      </section>
+
+      <footer class="footer">
+        <p>Неофіційний застосунок, не повʼязаний з АТ «Хмельницькобленерго». Графік беремо зі сторінки
+          <a href="https://hoe.com.ua/page/pogodinni-vidkljuchennja" target="_blank" rel="noopener">hoe.com.ua</a>.
+          Це прогноз, він може змінюватися. Аварійні відключення (ГАВ) вводять без попередження.
+          Новини належать їхнім авторам, тут лише заголовки й посилання.</p>
+      </footer>
+    </section>
   </main>
 
-  <footer class="wrap footer">
-    <p>Неофіційний застосунок, не повʼязаний з АТ «Хмельницькобленерго». Графік беремо зі сторінки
-      <a href="https://hoe.com.ua/page/pogodinni-vidkljuchennja" target="_blank" rel="noopener">hoe.com.ua</a>.
-      Це прогноз, він може змінюватися. Аварійні відключення (ГАВ) вводять без попередження.</p>
-  </footer>
+  <nav class="tabbar" aria-label="Розділи">
+    <a href="#power" data-nav="power">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12z"/></svg>
+      <span>Світло</span>
+    </a>
+    <a href="#news" data-nav="news">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="M7.5 8.5h9M7.5 12h9M7.5 15.5h5"/></svg>
+      <span>Новини</span>
+    </a>
+    <a href="#settings" data-nav="settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg>
+      <span>Налаштування</span>
+    </a>
+  </nav>
 
   <div id="toast" class="toast" role="status" hidden></div>
 </body>

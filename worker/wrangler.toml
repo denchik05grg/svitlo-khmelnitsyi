@@ -1,0 +1,21 @@
+# Cloudflare Worker: push-сповіщення і посередник для веб-застосунку. Як розгорнути — README, розділ «Сповіщення, коли застосунок закрито».
+name = "svitlo"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+workers_dev = true      # адреса https://svitlo.<субдомен>.workers.dev
+preview_urls = false
+
+# Щохвилини: перевірка графіка (раз на 5 хв) і надсилання попереджень
+[triggers]
+crons = ["* * * * *"]
+
+# Сховище підписок. id друкує команда `npx wrangler kv namespace create KV`
+[[kv_namespaces]]
+binding = "KV"
+id = "2c8c02af79764960bb7aa71e29b4447e"
+
+[vars]
+# Публічний ключ VAPID (той самий, що в docs/config.js). Приватний — секрет VAPID_PRIVATE_JWK.
+VAPID_PUBLIC_KEY = "BFkmFnt6rx2Xc0eyx_G-HeYIRaqsTy5aF1072gtaDQzFmRMGCNyznwixUZzoEes8xtyo5pkEVi62b_nrBvus9ik"
+# Контакт сервера для служб push (Apple вимагає): адреса вашого сайту на GitHub Pages
+VAPID_SUBJECT = "https://denchik05grg.github.io/svitlo-khmelnitsyi/"

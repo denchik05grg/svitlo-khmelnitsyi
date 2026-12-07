@@ -1,5 +1,5 @@
 // Логіка без DOM: час за Києвом, інтервали відключень, статуси, сповіщення.
-// Використовується в app.js; можна тестувати в Node.
+// Використовується в app.js і на сервері (worker/); можна тестувати в Node.
 
 export const SUBQUEUES = ['1.1', '1.2', '2.1', '2.2', '3.1', '3.2', '4.1', '4.2', '5.1', '5.2', '6.1', '6.2'];
 export const POWER_ON_LEAD_MIN = 5;
@@ -177,28 +177,67 @@ export function statusAt(data, sq, nowMs) {
   return { kind: 'on', next: null };
 }
 
+const warnNotice = (sq, s, e, nowMs) => ({
+  key: `warn:${sq}:${s}`,
+  title: `⚠️ Підчерга ${sq}: ${fmtIn(s, nowMs)} відключення`,
+  body: `Без світла з ${kyivHM(s)} до ${when(e, s).replace(/^об? /, '')}`,
+  expires: s,
+});
+
+const onNotice = (sq, e, nowMs) => ({
+  key: `on:${sq}:${e}`,
+  title: `🟢 Підчерга ${sq}: світло зʼявиться ${when(e, nowMs)}`,
+  body: 'За графіком погодинних відключень',
+  expires: e,
+});
+
 /** Сповіщення, які треба показати зараз: попередження перед відключенням і (за бажанням) про увімкнення. */
 export function dueNotifications(data, subqueues, { leadMin = 30, notifyOn = false } = {}, nowMs = Date.now()) {
   const result = [];
   for (const sq of subqueues) {
     for (const [s, e] of mergedOutages(data, sq)) {
-      if (leadMin > 0 && s - leadMin * MIN <= nowMs && nowMs < s) {
-        result.push({
-          key: `warn:${sq}:${s}`,
-          title: `⚠️ Підчерга ${sq}: ${fmtIn(s, nowMs)} відключення`,
-          body: `Без світла з ${kyivHM(s)} до ${when(e, s).replace(/^об? /, '')}`,
-        });
-      }
-      if (notifyOn && e - POWER_ON_LEAD_MIN * MIN <= nowMs && nowMs < e) {
-        result.push({
-          key: `on:${sq}:${e}`,
-          title: `🟢 Підчерга ${sq}: світло зʼявиться ${when(e, nowMs)}`,
-          body: 'За графіком погодинних відключень',
-        });
-      }
+      if (leadMin > 0 && s - leadMin * MIN <= nowMs && nowMs < s) result.push(warnNotice(sq, s, e, nowMs));
+      if (notifyOn && e - POWER_ON_LEAD_MIN * MIN <= nowMs && nowMs < e) result.push(onNotice(sq, e, nowMs));
     }
   }
   return result;
+}
+
+/**
+ * Для сервера, який перевіряє графік щохвилини: сповіщення, чий момент надсилання (за leadMin хв до відключення,
+ * за 5 хв до увімкнення) припадає на проміжок (tickMs − windowMs, tickMs]. Так кожне надсилається рівно один раз
+ * і серверу не треба памʼятати, що вже надіслано.
+ */
+export function notificationsAt(data, subqueues, { leadMin = 30, notifyOn = false } = {}, tickMs, windowMs = MIN) {
+  const inWindow = (t) => t <= tickMs && t > tickMs - windowMs;
+  const result = [];
+  for (const sq of subqueues) {
+    for (const [s, e] of mergedOutages(data, sq)) {
+      if (leadMin > 0 && inWindow(s - leadMin * MIN)) result.push(warnNotice(sq, s, e, s - leadMin * MIN));
+      if (notifyOn && inWindow(e - POWER_ON_LEAD_MIN * MIN)) result.push(onNotice(sq, e, e - POWER_ON_LEAD_MIN * MIN));
+    }
+  }
+  return result;
+}
+
+/** «сьогодні» / «завтра» / «середа, 09.12». */
+export function dayWord(isoDate, nowMs = Date.now()) {
+  const today = kyivDate(nowMs);
+  if (isoDate === today) return 'сьогодні';
+  if (isoDate === addDays(today, 1)) return 'завтра';
+  return fmtDay(isoDate, { capital: false });
+}
+
+/** «щойно» / «12 хв тому» / «3 год тому» / «вчора о 21:30» / «пн 07.12 о 09:00». */
+export function ago(ms, nowMs = Date.now()) {
+  const min = Math.floor((nowMs - ms) / MIN);
+  if (min < 1) return 'щойно';
+  if (min < 60) return `${min} хв тому`;
+  if (min < 6 * 60) return `${Math.floor(min / 60)} год тому`;
+  const diff = daysBetween(kyivDate(ms), kyivDate(nowMs));
+  if (diff === 0) return `сьогодні ${atTime(kyivHM(ms))}`;
+  if (diff === 1) return `вчора ${atTime(kyivHM(ms))}`;
+  return `${fmtDayShort(kyivDate(ms))} ${atTime(kyivHM(ms))}`;
 }
 
 const dayHash = (day, sq) => JSON.stringify(Object.keys(day.queues ?? {}).length ? day.queues[sq] ?? null : day.text);

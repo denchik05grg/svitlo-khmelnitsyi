@@ -2,3 +2,7 @@
 .venv/
 bot.db
 __pycache__/
+node_modules/
+worker/.wrangler/
+worker/.dev.vars
+worker/dist/

@@ -1,0 +1,15 @@
+{
+  "name": "svitlo-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "keys": "node scripts/keys.mjs",
+    "test": "node test/test_worker.mjs",
+    "dev": "wrangler dev --test-scheduled",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "http_ece": "^1.2.0",
+    "wrangler": "^4.0.0"
+  }
+}
