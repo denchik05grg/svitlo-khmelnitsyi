@@ -1,11 +1,11 @@
-import { LIVE_RELAY, SERVER_URL, TELEGRAM_BOT } from './config.js?v=9';
-import * as L from './logic.js?v=9';
-import { NewsFeed, NEWS_HOURS } from './news.js?v=9';
-import { parseSchedule } from './parser.js?v=9';
-import * as Push from './push.js?v=9';
-import { NEWS_GROUPS, SOURCES, telegramName } from './sources.js?v=9';
-import { LANG_NAMES, Translator } from './translate.js?v=9';
-import * as W from './weather.js?v=9';
+import { LIVE_RELAY, SERVER_URL, TELEGRAM_BOT } from './config.js?v=10';
+import * as L from './logic.js?v=10';
+import { NewsFeed, NEWS_HOURS } from './news.js?v=10';
+import { parseSchedule } from './parser.js?v=10';
+import * as Push from './push.js?v=10';
+import { NEWS_GROUPS, SOURCES, telegramName } from './sources.js?v=10';
+import { LANG_NAMES, Translator } from './translate.js?v=10';
+import * as W from './weather.js?v=10';
 
 const SOURCE_URL = 'https://hoe.com.ua/page/pogodinni-vidkljuchennja';
 const SAVED_URL = 'data/schedule.json';
@@ -1234,6 +1234,7 @@ function tick() {
   if (state.view === 'news') refreshNews();
   checkReminders(now);
   maybeLoadWeather(now);
+  if (now - upd.checkedAt > UPDATE_CHECK_MS) checkForUpdate();
 }
 
 // ------------------------------------------------------------ події
@@ -1372,13 +1373,71 @@ document.addEventListener('visibilitychange', () => {
   if (Date.now() > state.nextLoad - REFRESH_MS + 60_000) load(); // звіряли понад хвилину тому
   else tick();
   maybeLoadWeather();
+  checkForUpdate(); // повернулися в застосунок: чи не вийшла нова версія
 });
 window.addEventListener('online', () => {
   load();
   if (state.view === 'news') refreshNews();
   wx.triedAt = {}; // інтернет зʼявився: можна пробувати одразу
   maybeLoadWeather();
+  checkForUpdate();
 });
+
+// ------------------------------------------------------------ оновлення застосунку
+// Відкритий застосунок сам не перезавантажується, а на iPhone він може тижнями «спати» у фоні.
+// Тож час від часу питаємо sw.js, чи не вийшла новіша версія, і пропонуємо оновитися одним дотиком.
+const APP_VERSION = Number(new URL(import.meta.url).searchParams.get('v')) || 0;
+const UPDATE_CHECK_MS = 30 * 60_000;  // як часто перевіряти, поки застосунок відкритий
+const UPDATE_RECHECK_MS = 5 * 60_000; // не частіше, ніж раз на 5 хв (напр. при кожному поверненні з фону)
+const upd = { checkedAt: Date.now(), checking: false, version: 0, notes: '', dismissed: 0 };
+
+async function checkForUpdate({ force = false } = {}) {
+  const now = Date.now();
+  if (!APP_VERSION || upd.checking || !navigator.onLine || document.visibilityState !== 'visible') return;
+  if (!force && now - upd.checkedAt < UPDATE_RECHECK_MS) return;
+  upd.checking = true;
+  upd.checkedAt = now;
+  try {
+    const res = await fetch(`sw.js?check=${now}`, { cache: 'no-store', signal: AbortSignal.timeout?.(15_000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const release = L.parseRelease(await res.text());
+    if (release && release.version > APP_VERSION) Object.assign(upd, { version: release.version, notes: release.notes });
+  } catch (err) {
+    console.warn('Не вдалося перевірити оновлення', err);
+  }
+  upd.checking = false;
+  renderUpdate();
+}
+
+function renderUpdate() {
+  const show = upd.version > APP_VERSION && upd.dismissed !== upd.version;
+  $('#update').hidden = !show;
+  if (show) $('#update-notes').textContent = upd.notes || 'Оновлення займе кілька секунд.';
+}
+
+$('#update-go').addEventListener('click', async (e) => {
+  e.currentTarget.disabled = true;
+  e.currentTarget.textContent = 'Оновлюю…';
+  try { sessionStorage.setItem('gpv.updatingTo', String(upd.version)); } catch { /* приватний режим */ }
+  // Спершу свіжа сторінка в кеш браузера, щоб перезавантаження не взяло стару копію
+  try { await fetch(location.href.split('#')[0], { cache: 'reload' }); } catch { /* перезавантажимо як є */ }
+  location.reload();
+});
+$('#update-close').addEventListener('click', () => {
+  upd.dismissed = upd.version; // до наступного відкриття застосунку
+  renderUpdate();
+});
+
+// Після оновлення: сказати, що вийшло, або (якщо сервер ще віддає стару версію) спробувати трохи згодом
+{
+  let target = 0;
+  try { target = Number(sessionStorage.getItem('gpv.updatingTo')) || 0; sessionStorage.removeItem('gpv.updatingTo'); } catch { /* приватний режим */ }
+  if (target && target <= APP_VERSION) toast('Застосунок оновлено');
+  else if (target) {
+    toast('Нова версія ще публікується. Спробуйте за кілька хвилин');
+    upd.checkedAt = Date.now() - UPDATE_CHECK_MS + UPDATE_RECHECK_MS; // перевірити знову за 5 хв
+  }
+}
 
 // ------------------------------------------------------------ встановлення
 // Браузер надсилає beforeinstallprompt лише тоді, коли застосунок ще не встановлено

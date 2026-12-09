@@ -14,8 +14,8 @@
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preload" href="fonts/onest-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=9">
-  <script type="module" src="app.js?v=9"></script>
+  <link rel="stylesheet" href="style.css?v=10">
+  <script type="module" src="app.js?v=10"></script>
 </head>
 <body>
   <header class="appbar">
@@ -195,6 +195,14 @@
       <span class="tab-long">Налаштування</span><span class="tab-short">Параметри</span>
     </a>
   </nav>
+
+  <!-- Підказка «Вийшла нова версія» (app.js: оновлення застосунку) -->
+  <div id="update" class="update" role="status" hidden>
+    <img src="icons/icon.svg" alt="" width="36" height="36">
+    <p class="update-text"><b>Вийшла нова версія</b><span id="update-notes"></span></p>
+    <button id="update-go" type="button" class="btn small">Оновити</button>
+    <button id="update-close" type="button" class="update-close" aria-label="Пізніше" title="Пізніше">×</button>
+  </div>
 
   <div id="toast" class="toast" role="status" hidden></div>
 </body>

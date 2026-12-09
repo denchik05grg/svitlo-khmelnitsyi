@@ -271,3 +271,11 @@ export function describeDay(day, subqueues) {
     .map((sq) => `${sq}: ${(day.queues[sq] ?? []).map(fmtInterval).join(', ') || 'без відключень'}`)
     .join('\n');
 }
+
+/** Текст sw.js → { version, notes }: номер версії застосунку (CACHE = 'gpv-vN') і що нового (NOTES), або null. */
+export function parseRelease(text) {
+  const version = Number(/\bCACHE\s*=\s*'gpv-v(\d+)'/.exec(text ?? '')?.[1]);
+  if (!version) return null;
+  const notes = /\bNOTES\s*=\s*'([^'\n]*)'/.exec(text)?.[1].trim() ?? '';
+  return { version, notes };
+}

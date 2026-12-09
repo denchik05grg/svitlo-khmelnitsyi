@@ -2,6 +2,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node tests/test_parser.mjs && node tests/test_logic.mjs && node tests/test_translate.mjs && node tests/test_news.mjs && node tests/test_weather.mjs"
+    "test": "node tests/test_parser.mjs && node tests/test_logic.mjs && node tests/test_translate.mjs && node tests/test_news.mjs && node tests/test_weather.mjs && node tests/test_release.mjs"
   }
 }

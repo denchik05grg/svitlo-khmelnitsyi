@@ -1,5 +1,8 @@
 // Service worker: робота офлайн (останній завантажений графік), push-сповіщення від сервера і показ сповіщень на Android.
-const CACHE = 'gpv-v9';
+// Версія застосунку: міняйте разом із ?v=N у index.html та імпортах (тест tests/test_release.mjs звіряє).
+// NOTES — коротко, що нового. Відкритий застосунок покаже це в підказці «Вийшла нова версія».
+const CACHE = 'gpv-v10';
+const NOTES = 'Застосунок сам підкаже, коли вийде нова версія.';
 const SHELL = [
   './', './index.html', './style.css', './app.js', './logic.js', './parser.js', './config.js', './news.js', './push.js',
   './sources.js', './translate.js', './weather.js', './manifest.webmanifest',
