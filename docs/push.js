@@ -1,7 +1,7 @@
 // Push-сповіщення через власний сервер (папка worker/, Cloudflare Workers).
 // Сервер сам стежить за графіком і надсилає попередження, тож вони приходять, навіть коли застосунок закрито
 // (на iPhone — коли застосунок додано на початковий екран).
-import { SERVER_URL, VAPID_PUBLIC_KEY } from './config.js?v=8';
+import { SERVER_URL, VAPID_PUBLIC_KEY } from './config.js?v=9';
 
 export const pushConfigured = Boolean(SERVER_URL && VAPID_PUBLIC_KEY);
 export const pushSupported = () => pushConfigured && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;

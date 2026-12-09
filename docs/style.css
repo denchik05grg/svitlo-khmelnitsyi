@@ -261,47 +261,171 @@ p { margin: 0; }
 .segmented.wide { display: flex; }
 .segmented.wide button { flex: 1; padding: 0 4px; }
 
-/* ---------- погода */
-.wx-now { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 14px; }
-.wx-icon { font-size: 2.75rem; line-height: 1; }
-.wx-main b { display: block; font-size: 2.25rem; font-weight: 800; letter-spacing: -.03em; line-height: 1; font-variant-numeric: tabular-nums; }
-.wx-main span { display: block; margin-top: 4px; font-size: .875rem; color: var(--muted); }
-.wx-meta {
-  grid-column: 1 / -1; display: flex; flex-wrap: wrap; margin: 8px 0 0; padding: 0; list-style: none;
-  font-size: .875rem; line-height: 1.5; color: var(--muted);
+/* ---------- вкладка «Погода»: небо за погодою, як у «Погоді» на iPhone.
+   Кольори неба підібрані так, щоб білий текст мав контраст щонайменше 4,5:1 (на картках теж). */
+body[data-page="weather"] {
+  --sky-top: #465a70; --sky-mid: #5d7084; --sky-bottom: #64768a; --sky-glow: transparent;
+  --wx-card: rgb(6 18 42 / 24%); --wx-line: rgb(255 255 255 / 16%);
+  --wx-soft: rgb(255 255 255 / 80%); --wx-rain: #cdeaff; --wx-out: #b4bfff;
+  --sky-bg: var(--sky-glow), linear-gradient(180deg, var(--sky-top) 0%, var(--sky-mid) 50%, var(--sky-bottom) 100%);
+  color: #fff; background-color: var(--sky-bottom);
 }
-.wx-meta li { white-space: nowrap; }
-.wx-meta li:not(:last-child)::after { content: "·"; margin: 0 8px; } /* крапка лишається в кінці рядка, якщо далі перенос */
-@media (min-width: 480px) {
-  .wx-now { grid-template-columns: auto auto 1fr; }
-  .wx-meta { grid-column: auto; display: block; justify-self: end; margin: 0; font-size: .8125rem; text-align: right; }
-  .wx-meta li::after { content: none !important; }
+body[data-sky="clear-day"]    { --sky-top: #1f5aa6; --sky-mid: #3274bf; --sky-bottom: #3f7fc4;
+  --sky-glow: radial-gradient(70% 45% at 85% -5%, rgb(255 228 150 / 30%), transparent 70%); }
+body[data-sky="clear-night"]  { --sky-top: #0a1330; --sky-mid: #18244d; --sky-bottom: #2a3768;
+  --sky-glow: radial-gradient(60% 40% at 80% -5%, rgb(190 205 255 / 14%), transparent 70%); }
+body[data-sky="cloudy-day"]   { --sky-top: #465a70; --sky-mid: #5d7084; --sky-bottom: #64768a; }
+body[data-sky="cloudy-night"] { --sky-top: #161c28; --sky-mid: #222b3a; --sky-bottom: #323d50; }
+body[data-sky="rain-day"]     { --sky-top: #34465a; --sky-mid: #4a5c70; --sky-bottom: #57697d; }
+body[data-sky="rain-night"]   { --sky-top: #0f1620; --sky-mid: #1b2532; --sky-bottom: #2a3644; }
+body[data-sky="snow-day"]     { --sky-top: #4a6584; --sky-mid: #557392; --sky-bottom: #5f7d9d; }
+body[data-sky="snow-night"]   { --sky-top: #171f33; --sky-mid: #253149; --sky-bottom: #37445f; }
+body[data-sky="storm"]        { --sky-top: #1b1729; --sky-mid: #2b2640; --sky-bottom: #3e3757; }
+body[data-page="weather"][data-sky$="-night"], body[data-page="weather"][data-sky="storm"] { --wx-card: rgb(255 255 255 / 7%); }
+body[data-page="weather"]::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: var(--sky-bg);
 }
-.wx-out {
-  display: flex; align-items: baseline; gap: 10px; margin-top: 14px; padding: 10px 12px; border-radius: 14px;
-  background: var(--out-soft); font-size: .9375rem; line-height: 1.35;
+/* панель зверху — верхній шматок того самого неба: без шва, а прокручене під неї ховається */
+body[data-page="weather"] .appbar { background: var(--sky-bg); background-size: 100% 100vh; -webkit-backdrop-filter: none; backdrop-filter: none; }
+body[data-page="weather"] .brand span { color: var(--wx-soft); }
+body[data-page="weather"] .icon-btn { border-color: transparent; background: rgb(255 255 255 / 14%); color: #fff; }
+body[data-page="weather"] :focus-visible { outline-color: #fff; }
+
+.weather-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; width: 100%; max-width: 600px; margin-inline: auto; }
+.weather-view > * { min-width: 0; } /* поле пошуку не розпирає сторінку на вузькому екрані */
+.weather-view > :empty { display: none; }
+.weather-view.picking > :not(#wx-hero, #wx-picker), .weather-view.picking .wx-hero > :not(.wx-place) { display: none; }
+.weather-view.picking .wx-hero { padding-bottom: 4px; }
+.wx-glass { border-radius: 20px; background: var(--wx-card); border: 1px solid rgb(255 255 255 / 9%); }
+.wx-card { min-width: 0; padding: 12px 16px 14px; }
+.wx-label { font-size: .75rem; font-weight: 600; line-height: 1.3; letter-spacing: .04em; text-transform: uppercase; color: var(--wx-soft); }
+
+/* верх: місто, велика температура, стан, макс./мін. */
+.wx-hero { display: grid; justify-items: center; padding: 6px 0 16px; text-align: center; text-shadow: 0 1px 10px rgb(0 0 0 / 14%); }
+.wx-place {
+  display: inline-flex; align-items: center; gap: 2px; max-width: 100%; min-height: 44px; padding: 0 6px 0 14px;
+  border: 0; border-radius: 22px; background: none; color: inherit; font-size: 1.875rem; font-weight: 500; line-height: 1.15; letter-spacing: -.01em;
 }
-.wx-out i { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--out); transform: translateY(-1px); }
+.wx-place span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wx-place.long { font-size: 1.5rem; } /* «Кам’янець-Подільський» уміщається в рядок */
+.wx-place svg { flex: none; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; opacity: .75; transition: transform .2s; }
+.wx-place[aria-expanded="true"] svg { transform: rotate(180deg); }
+.wx-place:active { background: rgb(255 255 255 / 12%); }
+.wx-temp {
+  margin-bottom: -2px; padding-left: .28em; /* знак градуса не зсуває число з центру */
+  font: 200 6.25rem/1.05 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; letter-spacing: -.035em; font-variant-numeric: tabular-nums;
+}
+.wx-cond { font-size: 1.25rem; font-weight: 500; line-height: 1.3; }
+.wx-hl { margin-top: 2px; font-size: 1.125rem; font-weight: 500; }
+.wx-retry {
+  margin-top: 14px; min-height: 44px; padding: 0 18px; border: 0; border-radius: 22px;
+  background: rgb(255 255 255 / 18%); color: #fff; font-weight: 600;
+}
+
+/* вибір населеного пункту */
+.wx-picker { padding: 12px; }
+.wx-search-row { display: flex; align-items: center; gap: 6px; }
+#wx-search {
+  flex: 1; min-width: 0; height: 44px; padding: 0 14px; border: 0; border-radius: 12px;
+  background: rgb(255 255 255 / 16%); color: #fff; font-size: 1rem; /* 16px: iPhone не збільшує сторінку при наборі */
+}
+#wx-search::placeholder { color: var(--wx-soft); opacity: 1; }
+#wx-search:focus-visible { outline: 2px solid rgb(255 255 255 / 60%); outline-offset: 0; }
+.wx-done { flex: none; min-height: 44px; padding: 0 8px; border: 0; background: none; color: #fff; font-weight: 600; }
+.wx-search-status { margin: 10px 4px 0; font-size: .875rem; }
+.wx-search-status:empty, .wx-list:empty { display: none; }
+.wx-list { display: grid; gap: 2px; margin-top: 8px; }
+.wx-pick {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 10px; width: 100%; min-height: 52px;
+  padding: 7px 12px; border: 0; border-radius: 12px; background: none; color: inherit; text-align: left;
+}
+.wx-pick b { font-weight: 600; }
+.wx-pick small { grid-column: 1; font-size: .8125rem; color: var(--wx-soft); }
+.wx-pick em { grid-column: 2; grid-row: 1 / span 2; font-style: normal; font-size: 1.5rem; font-weight: 400; }
+.wx-pick:active, .wx-pick[aria-pressed="true"] { background: rgb(255 255 255 / 14%); }
+.wx-row { display: flex; align-items: center; gap: 2px; }
+.wx-row .wx-pick { flex: 1; min-width: 0; }
+.wx-remove { flex: none; width: 44px; height: 44px; border: 0; border-radius: 50%; background: none; color: var(--wx-soft); font-size: 1.5rem; line-height: 1; }
+.wx-remove:active { background: rgb(255 255 255 / 12%); }
+.wx-osm {
+  width: 100%; min-height: 44px; margin-top: 8px; padding: 8px 12px; border: 1px dashed rgb(255 255 255 / 40%); border-radius: 12px;
+  background: none; color: #fff; font-size: .9375rem; line-height: 1.3; text-align: left;
+}
+.wx-picker .wx-label { margin: 16px 12px 0; }
+.wx-credit { margin: 12px 12px 2px; font-size: .75rem; color: var(--wx-soft); }
+
+/* по годинах */
+.wx-summary { padding-bottom: 10px; border-bottom: 1px solid var(--wx-line); font-size: .9375rem; line-height: 1.35; }
 .wx-hours {
-  display: flex; gap: 6px; margin: 14px -16px 0; padding: 0 16px 4px; list-style: none; scroll-padding-inline: 16px;
+  display: flex; margin: 0 -16px; padding: 10px 10px 0; list-style: none; scroll-padding-inline: 10px;
   overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; -webkit-overflow-scrolling: touch;
 }
-@media (min-width: 480px) { .wx-hours { margin-inline: -20px; padding-inline: 20px; scroll-padding-inline: 20px; } }
 .wx-hours::-webkit-scrollbar { display: none; }
-.wx-hour {
-  flex: none; display: grid; justify-items: center; gap: 2px; min-width: 54px; padding: 8px 4px 6px; border-radius: 14px;
-  background: var(--surface-2); scroll-snap-align: start; font-variant-numeric: tabular-nums;
+.wx-h {
+  flex: none; display: grid; justify-items: center; align-content: start; gap: 4px; min-width: 54px; padding: 6px 4px 9px;
+  border-radius: 16px; scroll-snap-align: start; font-variant-numeric: tabular-nums;
 }
-.wx-hour span { font-size: .75rem; color: var(--muted); }
-.wx-hour i { font-style: normal; font-size: 1.25rem; line-height: 1.4; }
-.wx-hour b { font-weight: 700; font-size: .9375rem; }
-.wx-hour small { min-height: 1em; font-size: .6875rem; line-height: 1; color: var(--link); }
-.wx-hour.out { background: var(--out-soft); box-shadow: inset 0 -3px 0 var(--out); }
-.wx-hour.midnight { margin-left: 8px; }
-.weather .legend { margin-top: 10px; }
-.wx-tomorrow { margin-top: 12px; font-size: .9375rem; }
-.wx-source { margin-top: 10px; font-size: .75rem; color: var(--faint); }
-.wx-source a { color: inherit; }
+.wx-h span { font-size: .8125rem; font-weight: 600; }
+.wx-h i { display: grid; place-items: center; align-content: center; height: 42px; font-style: normal; font-size: 1.5rem; line-height: 1.1; }
+.wx-h i small, .wx-day i small { font-size: .6875rem; font-weight: 700; line-height: 1.2; color: var(--wx-rain); }
+.wx-h b { font-size: 1.0625rem; font-weight: 600; line-height: 1.4; }
+.wx-h.sun b { font-size: .8125rem; line-height: 1.83; } /* та сама висота рядка, що й у температури */
+.wx-h.out { background: rgb(10 14 46 / 30%); box-shadow: inset 0 -3px 0 var(--wx-out); }
+.wx-outline {
+  display: flex; align-items: baseline; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--wx-line);
+  font-size: .875rem; line-height: 1.35;
+}
+.wx-outline i { flex: none; width: 14px; height: 4px; border-radius: 2px; background: var(--wx-out); transform: translateY(-3px); }
+
+/* на 10 днів: смужка — від мінімуму до максимуму дня на спільній шкалі всіх днів */
+.wx-days { margin: 6px 0 0; padding: 0; list-style: none; }
+.wx-day {
+  display: grid; grid-template-columns: 4.9em 2.1em 2.3em minmax(36px, 1fr) 2.3em; align-items: center; gap: 0 8px;
+  min-height: 52px; border-top: 1px solid var(--wx-line); font-size: 1rem; font-variant-numeric: tabular-nums;
+}
+.wx-day b { overflow: hidden; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.wx-day i { display: grid; justify-items: center; font-style: normal; font-size: 1.375rem; line-height: 1.1; }
+.wx-lo, .wx-hi { text-align: right; }
+.wx-lo { color: var(--wx-soft); }
+.wx-hi { font-weight: 600; }
+.wx-bar { position: relative; height: 5px; border-radius: 3px; background: rgb(0 0 0 / 20%); }
+.wx-bar > span:first-child { position: absolute; top: 0; bottom: 0; min-width: 5px; border-radius: inherit; }
+.wx-now-dot, .wx-uv span {
+  position: absolute; top: 50%; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%;
+  background: #fff; box-shadow: 0 0 0 2px rgb(0 0 0 / 28%);
+}
+@media (max-width: 359px) {
+  .wx-card { padding-inline: 12px; }
+  .wx-hours { margin-inline: -12px; }
+  .wx-day { grid-template-columns: 4.6em 1.9em 2.1em minmax(28px, 1fr) 2.1em; gap: 0 6px; font-size: .9375rem; }
+}
+
+/* плитки */
+.wx-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.wx-tile { display: flex; flex-direction: column; min-width: 0; min-height: 158px; padding: 12px 14px 14px; }
+.wx-big { margin-top: 6px; font-size: 2rem; font-weight: 500; line-height: 1.15; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.wx-big small { display: inline-block; margin-left: .25em; font-size: 1rem; font-weight: 600; letter-spacing: 0; white-space: nowrap; }
+.wx-note { margin-top: auto; padding-top: 8px; font-size: .8125rem; line-height: 1.35; }
+.wx-tile.wind .wx-tile-body { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.wx-compass { flex: none; width: 62px; height: 62px; margin-top: 6px; }
+.wx-compass circle { fill: none; stroke: rgb(255 255 255 / 40%); stroke-width: 2; stroke-dasharray: 1.6 3.4; }
+.wx-compass text { fill: var(--wx-soft); font-size: 9px; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
+.wx-compass path { fill: none; stroke: #fff; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.wx-arc { display: block; width: 100%; max-width: 150px; margin: 10px auto 0; overflow: visible; }
+.wx-arc .track { fill: none; stroke: rgb(255 255 255 / 45%); stroke-width: 2; stroke-dasharray: 3 4; }
+.wx-arc line { stroke: rgb(255 255 255 / 30%); stroke-width: 1.5; }
+.wx-arc .sun { fill: #ffd76a; stroke: rgb(0 0 0 / 25%); stroke-width: 2; paint-order: stroke; }
+.wx-uv {
+  position: relative; display: block; height: 5px; margin-top: 14px; border-radius: 3px;
+  background: linear-gradient(90deg, #5bd47a, #f4d33a 30%, #ff9a3c 55%, #ff5a5a 75%, #b77cff);
+}
+.wx-foot { padding: 2px 8px 0; text-align: center; font-size: .75rem; color: var(--wx-soft); }
+.wx-foot a { color: inherit; }
+@media (max-width: 359px) { .wx-compass { width: 52px; height: 52px; } .wx-tile { padding-inline: 12px; } }
+@media (min-width: 720px) {
+  .weather-view { max-width: 760px; }
+  .wx-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 
 /* ---------- шкала доби */
 .queue + .queue { margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--line); }
@@ -436,7 +560,7 @@ p { margin: 0; }
   content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%;
   background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 20%); transition: transform .15s;
 }
-.translate-switch small, .with-note small { display: block; margin-top: 2px; font-size: .8125rem; line-height: 1.35; color: var(--muted); }
+.translate-switch small { display: block; margin-top: 2px; font-size: .8125rem; line-height: 1.35; color: var(--muted); }
 .translate-switch { margin-bottom: 4px; border-bottom: 1px solid var(--line); }
 .switch input:checked { background: var(--accent); }
 .switch input:checked::after { transform: translateX(20px); background: var(--accent-ink); }
@@ -499,7 +623,7 @@ select.addr-input:disabled { color: var(--muted); }
 /* ---------- нижня панель вкладок */
 .tabbar {
   position: fixed; z-index: 8; left: 50%; bottom: calc(10px + env(safe-area-inset-bottom)); transform: translateX(-50%);
-  display: grid; grid-template-columns: repeat(3, 1fr); width: min(400px, calc(100% - 24px)); padding: 6px; border-radius: 26px;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: min(460px, calc(100% - 20px)); padding: 6px; border-radius: 26px;
   background: color-mix(in srgb, var(--surface) 90%, transparent); border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
   -webkit-backdrop-filter: saturate(1.6) blur(18px); backdrop-filter: saturate(1.6) blur(18px);
   box-shadow: 0 10px 30px rgb(10 14 26 / 16%), 0 1px 2px rgb(10 14 26 / 8%);
@@ -510,6 +634,10 @@ select.addr-input:disabled { color: var(--muted); }
 }
 .tabbar svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .tabbar a[aria-current="page"] { background: var(--surface-2); color: var(--ink); }
+.tabbar span { white-space: nowrap; }
+.tab-short { display: none; }
+@media (max-width: 399px) { .tabbar a { font-size: .6875rem; } }
+@media (max-width: 359px) { .tab-long { display: none; } .tab-short { display: inline; } } /* «Налаштування» не влазить у чверть екрана */
 .tabbar a[aria-current="page"][data-nav="power"] svg { fill: var(--lit); stroke: var(--lit); }
 
 .toast {

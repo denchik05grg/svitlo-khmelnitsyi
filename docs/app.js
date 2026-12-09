@@ -1,11 +1,11 @@
-import { LIVE_RELAY, SERVER_URL, TELEGRAM_BOT } from './config.js?v=8';
-import * as L from './logic.js?v=8';
-import { NewsFeed, NEWS_HOURS } from './news.js?v=8';
-import { parseSchedule } from './parser.js?v=8';
-import * as Push from './push.js?v=8';
-import { NEWS_GROUPS, SOURCES, telegramName } from './sources.js?v=8';
-import { LANG_NAMES, Translator } from './translate.js?v=8';
-import * as W from './weather.js?v=8';
+import { LIVE_RELAY, SERVER_URL, TELEGRAM_BOT } from './config.js?v=9';
+import * as L from './logic.js?v=9';
+import { NewsFeed, NEWS_HOURS } from './news.js?v=9';
+import { parseSchedule } from './parser.js?v=9';
+import * as Push from './push.js?v=9';
+import { NEWS_GROUPS, SOURCES, telegramName } from './sources.js?v=9';
+import { LANG_NAMES, Translator } from './translate.js?v=9';
+import * as W from './weather.js?v=9';
 
 const SOURCE_URL = 'https://hoe.com.ua/page/pogodinni-vidkljuchennja';
 const SAVED_URL = 'data/schedule.json';
@@ -15,7 +15,7 @@ const TICK_MS = 15_000;        // як часто оновлювати відл�
 const WEATHER_MS = 30 * 60_000;      // як часто оновлювати погоду
 const WEATHER_RETRY_MS = 5 * 60_000; // коли пробувати ще раз, якщо погода не завантажилася
 const LEAD_OPTIONS = [15, 30, 60, 0];
-const VIEWS = ['power', 'news', 'settings'];
+const VIEWS = ['power', 'news', 'weather', 'settings'];
 const NEWS_PAGE = 60;
 const GROUP_NAMES = Object.fromEntries(NEWS_GROUPS);
 
@@ -52,7 +52,6 @@ const state = {
   sourcesOn: store.get('gpv.sources', {}),
   ownChannels: store.get('gpv.ownChannels', []),
   translate: store.get('gpv.translate', true),
-  weather: store.get('gpv.weather', true),
   nudgeHidden: store.get('gpv.nudgeHidden', false),
 };
 
@@ -526,95 +525,326 @@ function renderAll(nowMs) {
   put('#all', `<div class="all-row head"><span></span>${TICKS}</div>${rows}${LEGEND}`);
 }
 
-// ------------------------------------------------------------ погода
-// Open-Meteo дозволяє запити з інших сайтів, тож телефон питає його напряму, без сервера. Остання копія
-// зберігається, щоб погода була видна й без інтернету.
-let forecast = store.get('gpv.forecast', null);
-let weatherLoading = false, weatherFailed = false, weatherTriedAt = 0;
+// ------------------------------------------------------------ погода (вкладка)
+// Прогноз і пошук місць ідуть з телефона напряму: Open-Meteo та OpenStreetMap дозволяють запити з інших сайтів.
+// Обрані місця й останні прогнози зберігаються, тож вкладка відкривається одразу, зокрема без інтернету.
+const MAX_PLACES = 8;
+const wx = {
+  places: (() => {
+    const saved = store.get('gpv.wxPlaces', null);
+    const list = Array.isArray(saved) ? saved.filter(W.validPlace) : [];
+    return list.length ? list : [W.DEFAULT_PLACE];
+  })(),
+  active: store.get('gpv.wxActive', W.DEFAULT_PLACE.id),
+  forecasts: store.get('gpv.wxForecasts', null) ?? {},
+  loading: null, // id місця, прогноз якого зараз завантажується
+  failed: {},    // id → останнє завантаження не вдалося
+  triedAt: {},   // id → коли пробували востаннє
+  picker: false, // відкрито вибір населеного пункту
+};
+for (const key of ['gpv.forecast', 'gpv.weather']) { // від колишньої картки погоди на вкладці «Світло»
+  try { localStorage.removeItem(key); } catch { /* приватний режим */ }
+}
 
-async function loadWeather() {
-  weatherLoading = true;
-  weatherTriedAt = Date.now();
+const activePlace = () => wx.places.find((p) => p.id === wx.active) ?? wx.places[0];
+const inOblast = (place) => place.id === W.DEFAULT_PLACE.id || place.region.includes('Хмельницька обл.');
+
+function savePlaces() {
+  for (const id of Object.keys(wx.forecasts)) if (!wx.places.some((p) => p.id === id)) delete wx.forecasts[id];
+  store.set('gpv.wxPlaces', wx.places);
+  store.set('gpv.wxActive', wx.active);
+  store.set('gpv.wxForecasts', wx.forecasts);
+}
+
+async function loadForecast(place) {
+  wx.loading = place.id;
+  wx.triedAt[place.id] = Date.now();
+  renderWeatherView(Date.now());
   try {
-    const res = await fetch(W.WEATHER_URL, { signal: AbortSignal.timeout?.(20_000) });
+    const res = await fetch(W.forecastUrl(place), { signal: AbortSignal.timeout?.(20_000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    forecast = W.parseForecast(await res.json(), Date.now());
-    store.set('gpv.forecast', forecast);
-    weatherFailed = false;
+    wx.forecasts[place.id] = W.parseForecast(await res.json(), Date.now(), place.id);
+    wx.failed[place.id] = false;
+    savePlaces();
   } catch (err) {
-    console.warn('Погода не завантажилася', err);
-    weatherFailed = true;
+    console.warn('Прогноз не завантажився', err);
+    wx.failed[place.id] = true;
   }
-  weatherLoading = false;
-  renderWeather(Date.now());
+  wx.loading = null;
+  renderWeatherView(Date.now());
 }
 
-/** Оновлює погоду, якщо копія старіша за пів години (і не пробували щойно). */
-function maybeLoadWeather(now = Date.now()) {
-  if (state.weather && !weatherLoading && now - (forecast?.asOf ?? 0) > WEATHER_MS && now - weatherTriedAt > WEATHER_RETRY_MS) loadWeather();
+/** Оновлює прогноз обраного місця, якщо він старший за пів години. Лише поки відкрита вкладка «Погода». */
+function maybeLoadWeather(now = Date.now(), force = false) {
+  if (state.view !== 'weather' || wx.loading) return;
+  const place = activePlace(), f = wx.forecasts[place.id];
+  const stale = !f || now - f.asOf > WEATHER_MS;
+  const waited = now - (wx.triedAt[place.id] ?? 0) > (f ? WEATHER_RETRY_MS : 30_000);
+  if (force || (stale && waited)) loadForecast(place);
 }
 
-function renderWeather(nowMs) {
-  $('#weather-card').hidden = !state.weather;
-  if (!state.weather) return;
-  put('#weather-place', esc(W.WEATHER_PLACE));
-  const hours = W.upcomingHours(forecast, nowMs, 24);
-  if (!hours.length) { // ще не завантажено або збережена копія зовсім застаріла
-    put('#weather', `<p class="empty">${weatherFailed && !weatherLoading ? 'Погода не завантажилася. Спробую ще раз за кілька хвилин.' : 'Завантажую погоду…'}</p>`);
+function selectPlace(place) {
+  if (!wx.places.some((p) => p.id === place.id)) {
+    wx.places = [place, ...wx.places];
+    // понад MAX_PLACES прибираємо найстаріше з доданих (воно в кінці списку)
+    if (wx.places.length > MAX_PLACES) wx.places = wx.places.slice(0, MAX_PLACES);
+  }
+  wx.active = place.id;
+  wx.picker = false;
+  $('#wx-search').value = '';
+  put('#wx-results', '');
+  wxStatus('');
+  $('#wx-osm').hidden = true;
+  savePlaces();
+  window.scrollTo({ top: 0 });
+  renderWeatherView(Date.now());
+  maybeLoadWeather(Date.now(), !wx.forecasts[place.id] || Date.now() - wx.forecasts[place.id].asOf > WEATHER_MS);
+}
+
+// ---- пошук населеного пункту
+let wxSeq = 0, wxTimer = null, osmReadyAt = 0;
+const wxStatus = (text) => { $('#wx-search-status').textContent = text; };
+const placeButton = (p) => `<button type="button" class="wx-pick" data-wx-add="${esc(JSON.stringify(p))}">
+  <b>${esc(p.name)}</b>${p.region ? `<small>${esc(p.region)}</small>` : ''}</button>`;
+
+async function searchPlaces(q, osm = false) {
+  const my = ++wxSeq;
+  wxStatus(osm ? 'Шукаю серед сіл…' : 'Шукаю…');
+  try {
+    const res = await fetch(osm ? W.osmUrl(q) : W.geocodeUrl(q), { signal: AbortSignal.timeout?.(15_000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const found = (osm ? W.parseOsmPlaces : W.parsePlaces)(await res.json());
+    if (my !== wxSeq) return; // уже надруковано інше
+    put('#wx-results', found.map(placeButton).join(''));
+    wxStatus(found.length ? '' : osm ? 'І серед сіл нічого. Перевірте назву.' : 'Нічого не знайдено. Спробуйте пошук сіл нижче.');
+  } catch (err) {
+    if (my !== wxSeq) return;
+    console.warn('Пошук місця не вдався', err);
+    wxStatus('Не вдалося знайти: немає звʼязку. Спробуйте ще раз.');
+  }
+}
+
+$('#wx-search').addEventListener('input', (e) => {
+  clearTimeout(wxTimer);
+  const q = e.target.value.trim();
+  $('#wx-osm').hidden = q.length < 3;
+  if (q.length < 2) {
+    wxSeq++;
+    put('#wx-results', '');
+    wxStatus('');
     return;
   }
+  wxTimer = setTimeout(() => searchPlaces(q), 300);
+});
+$('#wx-search').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  $('#wx-results button')?.click();
+});
+$('#wx-osm').addEventListener('click', () => {
+  const q = $('#wx-search').value.trim();
+  if (q.length < 3 || Date.now() < osmReadyAt) return;
+  osmReadyAt = Date.now() + 1500; // правила OpenStreetMap: не частіше ніж раз на секунду
+  clearTimeout(wxTimer);
+  searchPlaces(q, true);
+});
 
-  // «Зараз»: свіжі дані поточної погоди, а якщо копія старша за 3 години, то прогноз на цю годину
-  const fresh = nowMs - forecast.asOf < 3 * 3_600_000;
-  const now = fresh ? forecast.current : { ...hours[0], feels: null, wind: null };
-  const desc = W.describeWeather(now.code, now.day);
-  const today = forecast.days.find((d) => d.date === L.kyivDate(nowMs));
-  const tomorrow = forecast.days.find((d) => d.date === L.addDays(L.kyivDate(nowMs), 1));
-  const meta = [
-    now.feels != null && `Відчувається як ${W.fmtTemp(now.feels)}`,
-    now.wind != null && `Вітер ${Math.round(now.wind)} м/с`,
-    today && `Сьогодні ${W.fmtRange(today.min, today.max)}`,
-  ].filter(Boolean);
-
-  // Відключення поруч із погодою: скільки буде на вулиці, коли не буде світла
-  const sq = state.active;
-  const outages = sq && state.data ? L.mergedOutages(state.data, sq) : [];
-  const ow = W.outageWeather(forecast, outages, nowMs);
-  const whose = state.subqueues.length > 1 ? ` (підчерга ${sq})` : '';
-  let outLine = '';
-  if (ow?.now) {
-    outLine = `Зараз без світла до ${spanText(ow.start, ow.end).split('–')[1]}${whose}: на вулиці\u00a0${W.fmtRange(ow.min, ow.max)}`;
-  } else if (ow) {
-    const day = L.dayWord(L.kyivDate(ow.start), nowMs);
-    outLine = `Відключення ${day} ${spanText(ow.start, ow.end)}${whose}: на вулиці\u00a0${W.fmtRange(ow.min, ow.max)}`;
+$('#view-weather').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.wxToggle != null) {
+    wx.picker = !wx.picker;
+    renderWeatherView(Date.now());
+    window.scrollTo({ top: 0 });
+    if (wx.picker) $('#wx-search').focus({ preventScroll: true });
+  } else if (b.dataset.wxAdd) {
+    let place;
+    try { place = JSON.parse(b.dataset.wxAdd); } catch { return; }
+    if (W.validPlace(place)) selectPlace(place);
+  } else if (b.dataset.wxPick) {
+    const place = wx.places.find((p) => p.id === b.dataset.wxPick);
+    if (place) selectPlace(place);
+  } else if (b.dataset.wxRemove) {
+    wx.places = wx.places.filter((p) => p.id !== b.dataset.wxRemove);
+    if (!wx.places.length) wx.places = [W.DEFAULT_PLACE];
+    if (!wx.places.some((p) => p.id === wx.active)) wx.active = wx.places[0].id;
+    savePlaces();
+    renderWeatherView(Date.now());
+    maybeLoadWeather();
+  } else if (b.dataset.wxRetry != null) {
+    loadForecast(activePlace());
   }
+});
 
+// ---- малювання
+const CHEVRON = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>';
+const SUN_ICON = { sunrise: '🌅', sunset: '🌇' };
+const daysWord = (n) => (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'дні' : 'днів');
+
+function hourlyCard(f, nowMs, place) {
+  const outages = inOblast(place) && state.active && state.data ? L.mergedOutages(state.data, state.active) : [];
+  const whose = state.subqueues.length > 1 ? ` (підчерга ${state.active})` : '';
   let anyOut = false;
-  const strip = hours.map((h, i) => {
-    const out = W.hourOut(h.at, outages);
+  const strip = W.hourlyItems(f, nowMs, 24).map((it, i) => {
+    const hm = L.kyivHM(it.at);
+    if (it.kind !== 'hour') {
+      const what = it.kind === 'sunrise' ? 'Схід' : 'Захід';
+      return `<li class="wx-h sun" aria-label="${what} сонця о ${hm}"><span>${hm}</span><i aria-hidden="true">${SUN_ICON[it.kind]}</i><b>${what}</b></li>`;
+    }
+    const out = outages.length > 0 && W.hourOut(it.at, outages);
     anyOut ||= out;
-    const d = W.describeWeather(h.code, h.day);
-    const time = L.kyivHM(h.at);
-    const label = `${i === 0 ? 'Зараз' : time}: ${W.fmtTemp(h.temp)}${d.text ? `, ${d.text.toLowerCase()}` : ''}${h.rain >= 30 ? `, опади ${h.rain}%` : ''}${out ? ', без світла' : ''}`;
-    return `<li class="wx-hour${out ? ' out' : ''}${time === '00:00' && i ? ' midnight' : ''}" aria-label="${esc(label)}">
-      <span>${i === 0 ? 'Зараз' : time}</span><i aria-hidden="true">${d.icon}</i><b>${W.fmtTemp(h.temp)}</b><small>${h.rain >= 30 ? `${h.rain}%` : ''}</small></li>`;
+    const d = W.describeWeather(it.code, it.day);
+    const label = `${i === 0 ? 'Зараз' : hm}: ${W.fmtTemp(it.temp)}${d.text ? `, ${d.text.toLowerCase()}` : ''}`
+      + `${it.rain >= 30 ? `, ймовірність опадів ${it.rain}%` : ''}${out ? ', без світла' : ''}`;
+    return `<li class="wx-h${out ? ' out' : ''}" aria-label="${esc(label)}"><span>${i === 0 ? 'Зараз' : hm.slice(0, 2)}</span>
+      <i aria-hidden="true">${d.icon}${it.rain >= 30 ? `<small>${it.rain}%</small>` : ''}</i><b>${W.fmtTempPlain(it.temp)}</b></li>`;
   }).join('');
 
-  const updated = `${L.dayWord(L.kyivDate(forecast.asOf), nowMs)} ${L.atTime(L.kyivHM(forecast.asOf))}`;
-  const oldStrip = $('#weather .wx-hours'), scrolled = oldStrip?.scrollLeft ?? 0; // не скидати прокрутку годин при оновленні
-  put('#weather', `
-    <div class="wx-now">
-      <span class="wx-icon" aria-hidden="true">${desc.icon}</span>
-      <div class="wx-main"><b>${W.fmtTemp(now.temp)}</b><span>${esc(desc.text)}</span></div>
-      <ul class="wx-meta">${meta.map((m) => `<li>${m}</li>`).join('')}</ul>
-    </div>
-    ${outLine ? `<p class="wx-out"><i aria-hidden="true"></i>${outLine}</p>` : ''}
-    <ul class="wx-hours" aria-label="Погода по годинах">${strip}</ul>
-    ${anyOut ? `<div class="legend"><span><i class="out"></i>без світла${whose}</span></div>` : ''}
-    ${tomorrow ? `<p class="wx-tomorrow">Завтра ${W.fmtRange(tomorrow.min, tomorrow.max)}${W.describeWeather(tomorrow.code).text ? `, ${W.describeWeather(tomorrow.code).text.toLowerCase()}` : ''}</p>` : ''}
-    <p class="wx-source">Прогноз <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> · оновлено ${updated}${weatherFailed ? ' · зараз не оновлюється' : ''}</p>`);
-  const newStrip = $('#weather .wx-hours');
-  if (newStrip && newStrip !== oldStrip && scrolled) newStrip.scrollLeft = scrolled;
+  const ow = W.outageWeather(f, outages, nowMs);
+  let outLine = '';
+  if (ow?.now) outLine = `Зараз без світла до ${spanText(ow.start, ow.end).split('–')[1]}${whose}: на вулиці\u00a0${W.fmtRange(ow.min, ow.max)}`;
+  else if (ow) outLine = `Без світла ${L.dayWord(L.kyivDate(ow.start), nowMs)} ${spanText(ow.start, ow.end)}${whose}: на вулиці\u00a0${W.fmtRange(ow.min, ow.max)}`;
+
+  return `<p class="wx-summary">${esc(W.hourlySummary(f, nowMs))}</p>
+    <ul class="wx-hours">${strip}</ul>
+    ${anyOut || outLine ? `<p class="wx-outline"><i aria-hidden="true"></i>${outLine || `без світла${whose}`}</p>` : ''}`;
+}
+
+function dailyCard(f, nowMs, fresh) {
+  const todayIso = L.kyivDate(nowMs);
+  const days = f.days.filter((d) => d.date >= todayIso).slice(0, 10);
+  if (!days.length) return '';
+  const { lo, hi } = W.tempScale(days);
+  const pos = (t) => Math.max(0, Math.min(100, ((t - lo) / (hi - lo)) * 100));
+  const rows = days.map((d) => {
+    const desc = W.describeWeather(d.code, true);
+    const rain = d.rain >= 30 ? `<small>${d.rain}%</small>` : '';
+    const dot = d.date === todayIso && fresh ? `<span class="wx-now-dot" style="left:${pos(f.current.temp).toFixed(1)}%"></span>` : '';
+    const label = `${W.dayLong(d.date, todayIso)}: ${desc.text.toLowerCase()}, ${W.fmtRange(d.min, d.max)}`
+      + `${d.rain >= 30 ? `, ймовірність опадів ${d.rain}%` : ''}`;
+    return `<li class="wx-day" aria-label="${esc(label)}"><b aria-hidden="true">${W.dayLabel(d.date, todayIso)}</b>
+      <i aria-hidden="true">${desc.icon}${rain}</i><span class="wx-lo" aria-hidden="true">${W.fmtTempPlain(d.min)}</span>
+      <span class="wx-bar" aria-hidden="true"><span style="left:${pos(d.min).toFixed(1)}%;width:${(pos(d.max) - pos(d.min)).toFixed(1)}%;`
+      + `background:linear-gradient(90deg,${W.tempColor(d.min)},${W.tempColor(d.max)})"></span>${dot}</span>
+      <span class="wx-hi" aria-hidden="true">${W.fmtTempPlain(d.max)}</span></li>`;
+  }).join('');
+  return `<h2 class="wx-label">Прогноз на ${days.length} ${daysWord(days.length)}</h2><ul class="wx-days">${rows}</ul>`;
+}
+
+function sunArc(progress) {
+  // Півколо від сходу (зліва) до заходу (справа); крапка — де сонце зараз
+  const x = (p) => (10 + 100 * p).toFixed(1), y = (p) => (52 - 168 * p * (1 - p)).toFixed(1); // точки тієї ж кривої, що й дуга
+  const dot = progress == null ? '' : `<circle class="sun" cx="${x(progress)}" cy="${y(progress)}" r="5"/>`;
+  return `<svg class="wx-arc" viewBox="0 0 120 60" aria-hidden="true"><path class="track" d="M10 52 Q60 -32 110 52"/><line x1="4" y1="52" x2="116" y2="52"/>${dot}</svg>`;
+}
+
+function compass(deg) {
+  return `<svg class="wx-compass" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="27"/>
+    <text x="32" y="15">Пн</text><g transform="rotate(${(deg + 180) % 360} 32 32)"><path d="M32 47V20"/><path d="m26 25 6-7 6 7"/></g></svg>`;
+}
+
+function tilesHtml(f, nowMs) {
+  const c = f.current, todayIso = L.kyivDate(nowMs);
+  const today = f.days.find((d) => d.date === todayIso);
+  const unit = (text) => `<small>${text}</small>`;
+  const tile = (label, value, note, extra = '', kind = '') => `<section class="wx-glass wx-tile${kind ? ` ${kind}` : ''}">
+    <h3 class="wx-label">${label}</h3><div class="wx-tile-body"><p class="wx-big">${value}</p>${extra}</div>
+    ${note ? `<p class="wx-note">${note}</p>` : ''}</section>`;
+  const tiles = [];
+  if (c.feels != null) tiles.push(tile('Відчувається як', W.fmtTempPlain(c.feels), W.feelsNote(c.temp, c.feels)));
+  if (c.wind != null) {
+    const dir = c.windDir != null ? W.windDir(c.windDir) : null;
+    tiles.push(tile('Вітер', `${Math.round(c.wind)}${unit('м/с')}`,
+      [dir && `${dir.long[0].toUpperCase()}${dir.long.slice(1)}`, c.gusts != null && `пориви до ${Math.round(c.gusts)}\u00a0м/с`].filter(Boolean).join(', '),
+      dir ? compass(c.windDir) : '', 'wind'));
+  }
+  if (today?.precip != null) {
+    const next = f.days.find((d) => d.date > todayIso && d.precip >= 0.5);
+    tiles.push(tile('Опади', W.fmtMm(today.precip), next ? `за сьогодні. Далі ${W.fmtMm(next.precip)} — ${W.dayLong(next.date, todayIso)}` : 'за сьогодні. Далі найближчими днями сухо'));
+  }
+  if (c.humidity != null) tiles.push(tile('Вологість', `${Math.round(c.humidity)}%`, c.dew != null ? `Точка роси ${W.fmtTemp(c.dew)}` : ''));
+  if (today?.sunrise != null && today?.sunset != null) {
+    // як на iPhone: велика — найближча подія (схід або захід), дуга — де сонце зараз
+    const dayLen = (d) => L.fmtDuration(Math.round((d.sunset - d.sunrise) / 60_000));
+    const tomorrow = f.days.find((d) => d.date > todayIso);
+    let label, at, note;
+    if (nowMs < today.sunrise) [label, at, note] = ['Схід сонця', today.sunrise, `Захід о ${L.kyivHM(today.sunset)}. Світловий день ${dayLen(today)}`];
+    else if (nowMs < today.sunset) [label, at, note] = ['Захід сонця', today.sunset, `Схід був о ${L.kyivHM(today.sunrise)}. Світловий день ${dayLen(today)}`];
+    else if (tomorrow?.sunrise != null) [label, at, note] = ['Схід сонця', tomorrow.sunrise, `Завтра. Світловий день ${dayLen(tomorrow)}`];
+    if (label) tiles.push(tile(label, L.kyivHM(at), note, sunArc(W.sunProgress(nowMs, today.sunrise, today.sunset))));
+  }
+  if (c.pressure != null) {
+    const mm = W.mmHg(c.pressure);
+    tiles.push(tile('Тиск', `${mm}${unit('мм рт. ст.')}`, W.pressureNote(mm)));
+  }
+  if (today?.uv != null) {
+    const uv = W.uvLevel(today.uv);
+    tiles.push(tile('УФ-індекс', `${Math.round(today.uv)}${unit(uv.text.toLowerCase())}`, `Сьогодні найбільше. ${uv.note}`,
+      `<span class="wx-uv" aria-hidden="true"><span style="left:${Math.min(100, (today.uv / 11) * 100).toFixed(1)}%"></span></span>`));
+  }
+  if (c.visibility != null) {
+    const v = W.visibilityInfo(c.visibility);
+    tiles.push(tile('Видимість', `${v.value}${unit(v.unit)}`, v.note));
+  }
+  return tiles.join('');
+}
+
+// Колір смуги стану телефона: на «Погоді» — колір верху неба (--sky-top у style.css), деінде — звичайний
+const themeMetas = [...document.querySelectorAll('meta[name="theme-color"]')].map((m) => [m, m.content]);
+function syncThemeColor() {
+  const sky = state.view === 'weather' && getComputedStyle(document.body).getPropertyValue('--sky-top').trim();
+  for (const [m, base] of themeMetas) if (m.content !== (sky || base)) m.content = sky || base;
+}
+
+function renderWeatherView(nowMs) {
+  if (state.view !== 'weather') return;
+  const place = activePlace();
+  const f = wx.forecasts[place.id];
+  const hours = W.upcomingHours(f, nowMs, 24);
+  const fresh = W.isFresh(f, nowMs);
+  // «Зараз»: свіжа поточна погода, а якщо копія старша за 3 години — прогноз на цю годину
+  const cur = fresh ? f.current : hours[0] ?? null;
+  document.body.dataset.sky = cur ? W.skyOf(cur.code, cur.day) : 'cloudy-day';
+  syncThemeColor();
+
+  const placeBtn = `<button type="button" class="wx-place${place.name.length > 13 ? ' long' : ''}" data-wx-toggle aria-expanded="${wx.picker}" aria-controls="wx-picker"
+    aria-label="${esc(place.name)}. Змінити населений пункт"><span>${esc(place.name)}</span>${CHEVRON}</button>`;
+  const today = f?.days.find((d) => d.date === L.kyivDate(nowMs));
+  let hero;
+  if (cur) {
+    const d = W.describeWeather(cur.code, cur.day);
+    hero = `${placeBtn}<p class="wx-temp">${W.fmtTempPlain(cur.temp)}</p><p class="wx-cond">${esc(d.text)}</p>
+      ${today ? `<p class="wx-hl">Макс.: ${W.fmtTempPlain(today.max)}&ensp;Мін.: ${W.fmtTempPlain(today.min)}</p>` : ''}`;
+  } else {
+    const failed = wx.failed[place.id] && wx.loading !== place.id;
+    hero = `${placeBtn}<p class="wx-cond">${failed ? 'Прогноз не завантажився' : 'Завантажую прогноз…'}</p>
+      ${failed ? '<button type="button" class="wx-retry" data-wx-retry>Спробувати ще раз</button>' : ''}`;
+  }
+  put('#wx-hero', hero);
+
+  $('#wx-picker').hidden = !wx.picker;
+  $('#view-weather').classList.toggle('picking', wx.picker); // під час пошуку — лише поле й список, як на iPhone
+  put('#wx-saved', wx.places.map((p) => {
+    const pf = wx.forecasts[p.id];
+    const temp = W.isFresh(pf, nowMs) ? `<em>${W.fmtTempPlain(pf.current.temp)}</em>` : '';
+    return `<div class="wx-row"><button type="button" class="wx-pick" data-wx-pick="${esc(p.id)}" aria-pressed="${p.id === place.id}">
+      <b>${esc(p.name)}</b>${p.region ? `<small>${esc(p.region)}</small>` : ''}${temp}</button>
+      ${wx.places.length > 1 ? `<button type="button" class="wx-remove" data-wx-remove="${esc(p.id)}" aria-label="Прибрати ${esc(p.name)}">×</button>` : ''}</div>`;
+  }).join(''));
+
+  if (!cur) {
+    for (const sel of ['#wx-hourly', '#wx-daily', '#wx-tiles', '#wx-foot']) put(sel, '');
+    return;
+  }
+  const strip = $('#wx-hourly .wx-hours'), scrolled = strip?.scrollLeft ?? 0; // не скидати прокрутку годин при оновленні
+  put('#wx-hourly', hourlyCard(f, nowMs, place));
+  const newStrip = $('#wx-hourly .wx-hours');
+  if (newStrip && newStrip !== strip && scrolled) newStrip.scrollLeft = scrolled;
+  put('#wx-daily', dailyCard(f, nowMs, fresh));
+  put('#wx-tiles', tilesHtml(f, nowMs));
+  const updated = `${L.dayWord(L.kyivDate(f.asOf), nowMs)} ${L.atTime(L.kyivHM(f.asOf))}`;
+  put('#wx-foot', `Прогноз <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> · оновлено ${updated}`
+    + `${wx.loading === place.id ? ' · оновлюю…' : wx.failed[place.id] ? ' · зараз не оновлюється' : ''}`);
 }
 
 // ------------------------------------------------------------ «Налаштування»
@@ -805,10 +1035,11 @@ function renderLive() {
     renderStage(now);
     renderFresh(now);
     renderDay(now);
-    renderWeather(now);
     renderAll(now);
   } else if (state.view === 'news') {
     renderNews(now);
+  } else if (state.view === 'weather') {
+    renderWeatherView(now);
   }
 }
 
@@ -831,7 +1062,9 @@ function showView(view) {
   }
   document.body.dataset.page = state.view; // не data-view: інакше рядок вище сховав би й саму сторінку
   render();
+  syncThemeColor();
   if (state.view === 'news') refreshNews();
+  if (state.view === 'weather') maybeLoadWeather();
 }
 
 // #address (посилання «Знайдіть за адресою») відкриває пошук у «Налаштуваннях»
@@ -1083,6 +1316,7 @@ document.addEventListener('click', async (e) => {
     renderNews(Date.now());
   } else if (t.id === 'refresh') {
     if (state.view === 'news') refreshNews(true);
+    else if (state.view === 'weather') maybeLoadWeather(Date.now(), true);
     else load({ manual: true });
   } else if (t.id === 'install' && state.installPrompt) {
     const promptEvent = state.installPrompt;
@@ -1098,12 +1332,7 @@ document.addEventListener('change', (e) => {
     state[pref] = e.target.checked;
     store.set(`gpv.${pref}`, state[pref]);
     if (pref === 'notifyOn') checkReminders(Date.now());
-    if (pref === 'weather') {
-      renderWeather(Date.now());
-      maybeLoadWeather();
-    }
-    // переклад і погода — справа лише цього пристрою, серверу про них знати не треба
-    if (pref !== 'translate' && pref !== 'weather') syncPush();
+    if (pref !== 'translate') syncPush(); // переклад — справа лише цього пристрою, серверу про нього знати не треба
   } else if (source) {
     state.sourcesOn = { ...state.sourcesOn, [source]: e.target.checked };
     store.set('gpv.sources', state.sourcesOn);
@@ -1147,7 +1376,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('online', () => {
   load();
   if (state.view === 'news') refreshNews();
-  weatherTriedAt = 0; // інтернет зʼявився: можна пробувати одразу
+  wx.triedAt = {}; // інтернет зʼявився: можна пробувати одразу
   maybeLoadWeather();
 });
 

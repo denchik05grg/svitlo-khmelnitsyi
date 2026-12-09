@@ -18,9 +18,9 @@
 // Сховище — Workers KV (привʼязка KV): ключ "subs" (усі підписки) і "state" (останній графік).
 // Ключі VAPID: VAPID_PUBLIC_KEY (змінна у wrangler.toml) і VAPID_PRIVATE_JWK (секрет: npx wrangler secret put).
 
-import * as L from '../../docs/logic.js?v=8';
-import { parseSchedule } from '../../docs/parser.js?v=8';
-import { PROXY_HOSTS } from '../../docs/sources.js?v=8';
+import * as L from '../../docs/logic.js?v=9';
+import { parseSchedule } from '../../docs/parser.js?v=9';
+import { PROXY_HOSTS } from '../../docs/sources.js?v=9';
 import { sendPush } from './webpush.js';
 
 const SCHEDULE_URL = 'https://hoe.com.ua/page/pogodinni-vidkljuchennja';
