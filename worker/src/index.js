@@ -9,13 +9,18 @@
 //   POST /subscribe     зберегти підписку на push і налаштування   {subscription, subqueues, leadMin, notifyOn, notifyChanges}
 //   POST /unsubscribe   видалити підписку                          {endpoint}
 //   POST /test          надіслати пробне сповіщення                {endpoint}
+//   GET  /address/…     пошук підчерги за адресою (ті самі запити, що робить форма https://hoe.com.ua/shutdown/queue):
+//        settlements?q=Хмельн            → [{id, name}]   населені пункти
+//        streets?settlement=26499&q=Прос → [{id, name}]   вулиці
+//        houses?street=280957            → ["1", "2", "3А", …]
+//        queues?street=280957&house=3А   → {subqueues: ["3.1"], text}
 //
 // Сховище — Workers KV (привʼязка KV): ключ "subs" (усі підписки) і "state" (останній графік).
 // Ключі VAPID: VAPID_PUBLIC_KEY (змінна у wrangler.toml) і VAPID_PRIVATE_JWK (секрет: npx wrangler secret put).
 
-import * as L from '../../docs/logic.js?v=6';
-import { parseSchedule } from '../../docs/parser.js?v=6';
-import { PROXY_HOSTS } from '../../docs/sources.js?v=6';
+import * as L from '../../docs/logic.js?v=7';
+import { parseSchedule } from '../../docs/parser.js?v=7';
+import { PROXY_HOSTS } from '../../docs/sources.js?v=7';
 import { sendPush } from './webpush.js';
 
 const SCHEDULE_URL = 'https://hoe.com.ua/page/pogodinni-vidkljuchennja';
@@ -47,6 +52,10 @@ export default {
         case 'POST /subscribe': return await subscribe(await request.json(), env);
         case 'POST /unsubscribe': return await unsubscribe(await request.json(), env);
         case 'POST /test': return await testPush(await request.json(), env);
+        case 'GET /address/settlements':
+        case 'GET /address/streets':
+        case 'GET /address/houses':
+        case 'GET /address/queues': return await address(url.pathname.slice('/address/'.length), url.searchParams);
         default: return json({ error: 'not found' }, 404);
       }
     } catch (err) {
@@ -88,6 +97,107 @@ async function proxy(target) {
     status: res.status,
     headers: { 'content-type': res.headers.get('content-type') ?? 'text/plain; charset=utf-8', 'cache-control': 'no-store', ...CORS },
   });
+}
+
+// ------------------------------------------------------------------ пошук підчерги за адресою
+
+const HOE = 'https://hoe.com.ua';
+const AJAX = { 'User-Agent': BOT_UA, 'X-Requested-With': 'XMLHttpRequest' };
+const APOSTROPHES = /['’ʼ`´]/g;
+// Сайт шукає лише в самій назві: «вул. Прос» не знаходить нічого, а «Прос» знаходить. Тож тип прибираємо.
+const NAME_PREFIX = /^(м|с|смт|сел|селище|місто|село|вул|вулиця|пров|провулок|просп|проспект|пр-т|пл|площа|бул|бульв|бульвар|проїзд|туп|тупик|шосе|майдан)\.?(\s+|(?<=\.))/i;
+const byNumber = new Intl.Collator('uk', { numeric: true });
+
+class SiteError extends Error {}
+
+/** JSON з hoe.com.ua. Населені пункти, вулиці й будинки змінюються рідко, тому Cloudflare тримає копію добу. */
+async function hoeJson(path) {
+  let res;
+  try {
+    res = await fetch(HOE + path, { headers: AJAX, cf: { cacheTtl: 86400, cacheEverything: true } });
+  } catch {
+    throw new SiteError('hoe.com.ua не відповідає');
+  }
+  if (!res.ok) throw new SiteError(`hoe.com.ua відповів помилкою ${res.status}`);
+  try {
+    return await res.json();
+  } catch {
+    throw new SiteError('hoe.com.ua відповів не так, як очікувалося');
+  }
+}
+
+const termQuery = (q) => `term=${encodeURIComponent(q)}&q=${encodeURIComponent(q)}&_type=query`;
+
+/** Пошук за частиною назви. Сайт розрізняє апострофи («Кам'янець» є лише з ', «Кам’янецький» лише з ’), тож пробуємо обидва. */
+async function searchNames(path, q) {
+  const variants = [...new Set(["'", '’'].map((a) => q.replace(APOSTROPHES, a)))];
+  const lists = await Promise.all(variants.map((v) => hoeJson(`${path}?${termQuery(v)}`)));
+  const seen = new Set();
+  return lists.flatMap((list) => (Array.isArray(list) ? list : [])).flatMap((x) => {
+    const id = Number(x?.id), name = String(x?.text ?? '').trim();
+    if (!Number.isSafeInteger(id) || id <= 0 || !name || seen.has(id)) return [];
+    seen.add(id);
+    return [{ id, name }];
+  }).slice(0, 30);
+}
+
+const ENTITIES = { nbsp: ' ', amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', laquo: '«', raquo: '»', rsquo: '’', ndash: '–', mdash: '—' };
+const plainText = (html) => html.replace(/<[^>]+>/g, ' ')
+  .replace(/&(?:#(\d+)|([a-z]+));/gi, (all, code, name) => (code ? String.fromCodePoint(Number(code)) : ENTITIES[name.toLowerCase()] ?? all))
+  .replace(/\s+/g, ' ').trim();
+
+/** Підчерги ГПВ з відповіді форми: <div class="alert …">… (ГПВ) … підчерги: <strong>1.1, 3.1</strong></div>. */
+export function parseAddressQueues(page) {
+  const alerts = [...String(page).matchAll(/<div[^>]*class="[^"]*\balert\b[^"]*"[^>]*>([\s\S]*?)<\/div>/gi)].map((m) => m[1]);
+  const gpv = alerts.find((a) => a.includes('ГПВ'));
+  const found = (gpv && /<strong[^>]*>([\s\S]*?)<\/strong>/i.exec(gpv)?.[1].match(/\d+\.\d+/g)) || [];
+  return {
+    subqueues: L.SUBQUEUES.filter((sq) => found.includes(sq)),
+    text: alerts.map(plainText).join(' ').slice(0, 400), // що саме написав сайт: показуємо, якщо підчерг не знайшлося
+  };
+}
+
+async function address(step, params) {
+  const id = (name) => { const v = params.get(name) ?? ''; return /^\d{1,10}$/.test(v) ? v : null; };
+  const q = (params.get('q') ?? '').trim().replace(NAME_PREFIX, '').trim();
+  const bad = () => json({ error: 'bad query' }, 400);
+  try {
+    switch (step) {
+      case 'settlements':
+        if (q.length < 2 || q.length > 60) return bad();
+        return json(await searchNames('/settlements/', q));
+      case 'streets':
+        if (!id('settlement') || q.length < 2 || q.length > 60) return bad();
+        return json(await searchNames(`/streets/${id('settlement')}`, q));
+      case 'houses': {
+        if (!id('street')) return bad();
+        const list = await hoeJson(`/houses/${id('street')}`);
+        const houses = [...new Set((Array.isArray(list) ? list : []).map((h) => String(h).trim()).filter(Boolean))];
+        return json(houses.sort(byNumber.compare).slice(0, 3000));
+      }
+      case 'queues': {
+        const house = (params.get('house') ?? '').trim();
+        if (!id('street') || !house || house.length > 30) return bad();
+        let res;
+        try {
+          res = await fetch(`${HOE}/shutdown-queues`, {
+            method: 'POST',
+            headers: { ...AJAX, 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+            body: new URLSearchParams({ streetId: id('street'), house }),
+          });
+        } catch {
+          throw new SiteError('hoe.com.ua не відповідає');
+        }
+        if (!res.ok) throw new SiteError(`hoe.com.ua відповів помилкою ${res.status}`);
+        return json(parseAddressQueues(await res.text()));
+      }
+      default:
+        return json({ error: 'not found' }, 404);
+    }
+  } catch (err) {
+    if (err instanceof SiteError) return json({ error: err.message }, 502);
+    throw err;
+  }
 }
 
 // ------------------------------------------------------------------ підписки

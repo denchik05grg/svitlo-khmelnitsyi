@@ -105,7 +105,7 @@ body {
   padding-bottom: calc(100px + env(safe-area-inset-bottom));
   -webkit-font-smoothing: antialiased;
 }
-button, input { font: inherit; color: inherit; }
+button, input, select { font: inherit; color: inherit; }
 button, summary, .switch { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 a { color: var(--link); -webkit-tap-highlight-color: transparent; }
 h1, h2, h3 { margin: 0; }
@@ -415,6 +415,42 @@ p { margin: 0; }
   background: var(--surface-2); font-size: 16px; /* менше 16px — iPhone збільшує сторінку при фокусі */
 }
 .add-channel .hint { margin-top: 8px; }
+
+/* пошук підчерги за адресою */
+.address { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.address h3 { margin-bottom: 12px; font-size: 1rem; font-weight: 700; }
+.addr-field + .addr-field { margin-top: 14px; }
+.addr-field label { display: block; margin-bottom: 6px; font-size: .875rem; font-weight: 600; color: var(--muted); }
+.addr-input {
+  display: block; width: 100%; min-height: 46px; padding: 0 14px; border-radius: 14px; border: 1px solid var(--line);
+  background: var(--surface-2); color: var(--ink); font-size: 16px; /* менше 16px — iPhone збільшує сторінку при фокусі */
+}
+select.addr-input { -webkit-appearance: none; appearance: none; padding-right: 40px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23868d9c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 12px center; background-size: 20px; }
+select.addr-input:disabled { color: var(--muted); }
+.addr-chosen { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 46px; }
+.addr-chosen b, .addr-option { font-weight: 600; }
+.addr-chosen small, .addr-option small { display: block; font-size: .8125rem; font-weight: 400; color: var(--muted); }
+.addr-options { display: grid; gap: 6px; }
+.addr-options:not(:empty) { margin-top: 8px; }
+.addr-option {
+  min-height: 46px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 14px;
+  background: var(--surface); text-align: left; line-height: 1.3;
+}
+.addr-status { margin-top: 10px; font-size: .875rem; color: var(--muted); }
+.addr-status:empty { display: none; }
+.addr-status.warn { color: var(--warn); }
+.addr-result { display: grid; gap: 10px; margin-top: 14px; padding: 14px; border-radius: 18px; background: var(--surface-2); }
+.addr-answer { font-size: 1.125rem; }
+.addr-answer b { font-weight: 800; font-variant-numeric: tabular-nums; }
+.addr-result .chip { background: var(--surface); }
+.addr-result .chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.addr-result .ok-dot { flex: 1 1 auto; font-weight: 600; }
+.addr-result .row-btns { align-items: center; }
+.addr-result .row-btns button { flex: 1 1 140px; }
+.addr-result .btn.primary { width: auto; }
+.addr-result a.btn { background: var(--surface); }
 
 .footer { padding: 4px 4px 8px; color: var(--muted); font-size: .8125rem; }
 

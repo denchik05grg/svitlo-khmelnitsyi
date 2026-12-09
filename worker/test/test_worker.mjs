@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createECDH, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import ece from 'http_ece';
-import worker, { changeMessages } from '../src/index.js';
+import worker, { changeMessages, parseAddressQueues } from '../src/index.js';
 import { b64u, encrypt, generateVapidKeys, vapidAuth } from '../src/webpush.js';
 
 const fixture = (name) => readFileSync(new URL(`../../tests/fixtures/${name}`, import.meta.url), 'utf8');
@@ -150,6 +150,86 @@ const tests = {
     assert.equal((await call('https://t.me/joinchat/abc')).status, 403);
     assert.equal((await call('https://evil.example/')).status, 403);
     assert.equal((await call('http://hoe.com.ua/')).status, 403);
+  },
+
+  async 'адреса: розбір відповіді форми hoe.com.ua'() {
+    // справжня відповідь сайту (грудень 2026): будинок з кількома приєднаннями
+    const page = `
+    <div class="alert alert-info"> У разі застосування графіка погодинних відключень (ГПВ) ваша адреса відноситься до підчерги: <strong>1.1, 3.1, 4.1, 6.1, 6.2</strong></div>
+        <div class="alert alert-info">У разі застосування графіка аварійних відключень (ГАВ) ваша адреса відноситься до черги: <strong>8, 3, 3</strong></div>`;
+    const res = parseAddressQueues(page);
+    assert.deepEqual(res.subqueues, ['1.1', '3.1', '4.1', '6.1', '6.2']);
+    assert.match(res.text, /підчерги: 1\.1, 3\.1/);
+    assert.deepEqual(parseAddressQueues('<div class="alert alert-info">(ГПВ) ваша адреса відноситься до підчерги: <strong>3.2</strong></div>').subqueues, ['3.2']);
+    // сторінка помилки замість відповіді: нічого не вигадуємо і не показуємо її текст
+    assert.deepEqual(parseAddressQueues('<!DOCTYPE html><title>Помилка</title><p>Сталася помилка</p>'), { subqueues: [], text: '' });
+    assert.deepEqual(parseAddressQueues('<div class="alert alert-warning">Адресу не знайдено</div>'), { subqueues: [], text: 'Адресу не знайдено' });
+  },
+
+  async 'адреса: пошук іде на hoe.com.ua з потрібними параметрами'() {
+    const seen = [];
+    globalThis.fetch = async (url, init = {}) => {
+      const u = new URL(String(url));
+      seen.push({ path: u.pathname, term: u.searchParams.get('term'), init });
+      if (u.pathname === '/settlements/') {
+        const t = u.searchParams.get('term');
+        if (t === "Кам'янець") return Response.json([{ id: 25601, text: "м. Кам'янець-Подільський (Кам’янець-Подільська громада)" }]);
+        if (t === 'Хмельн') return Response.json([{ id: 26499, text: 'м. Хмельницький (Хмельницька громада)' }, { id: 'x', text: 'зіпсований' }]);
+        return Response.json([]);
+      }
+      if (u.pathname === '/streets/26499') return Response.json([{ id: 280957, text: ' вул. Проскурівська' }]);
+      if (u.pathname === '/houses/280957') return Response.json(['10', '2', '3А', '1', '3', '2']);
+      if (u.pathname === '/shutdown-queues') {
+        return new Response('<div class="alert alert-info">(ГПВ) підчерги: <strong>3.1</strong></div>', { headers: { 'content-type': 'text/html' } });
+      }
+      return new Response('not found', { status: 404 });
+    };
+    const get = async (path) => {
+      const res = await worker.fetch(new Request(`https://svitlo.example/address/${path}`), {});
+      return { status: res.status, cors: res.headers.get('access-control-allow-origin'), body: await res.json() };
+    };
+
+    const town = await get(`settlements?q=${encodeURIComponent('Хмельн')}`);
+    assert.equal(town.cors, '*');
+    assert.deepEqual(town.body, [{ id: 26499, name: 'м. Хмельницький (Хмельницька громада)' }]);
+    assert.equal(seen.at(-1).init.headers['X-Requested-With'], 'XMLHttpRequest');
+    // «м.» прибираємо, бо сайт шукає лише в назві
+    assert.deepEqual((await get(`settlements?q=${encodeURIComponent('м. Хмельн')}`)).body.map((x) => x.id), [26499]);
+    // апостроф з клавіатури iPhone (ʼ або ’) замінюємо на той, що в базі сайту
+    for (const typed of ['Камʼянець', 'Кам’янець', "Кам'янець"]) {
+      assert.deepEqual((await get(`settlements?q=${encodeURIComponent(typed)}`)).body.map((x) => x.id), [25601], typed);
+    }
+
+    const streets = await get(`streets?settlement=26499&q=${encodeURIComponent('вул. Проск')}`);
+    assert.deepEqual(streets.body, [{ id: 280957, name: 'вул. Проскурівська' }]);
+    assert.equal(seen.at(-1).term, 'Проск');
+
+    assert.deepEqual((await get('houses?street=280957')).body, ['1', '2', '3', '3А', '10']);
+
+    const result = await get(`queues?street=280957&house=${encodeURIComponent('3А')}`);
+    assert.deepEqual(result.body.subqueues, ['3.1']);
+    const post = seen.at(-1).init;
+    assert.equal(post.method, 'POST');
+    assert.equal(String(post.body), 'streetId=280957&house=3%D0%90');
+
+    // неправильні запити до сайту не доходять
+    const before = seen.length;
+    for (const path of ['settlements?q=Х', 'settlements', `streets?settlement=abc&q=${encodeURIComponent('Прос')}`, 'houses?street=1;drop',
+      'queues?street=280957', `queues?street=280957&house=${'1'.repeat(31)}`]) {
+      assert.equal((await get(path)).status, 400, path);
+    }
+    assert.equal((await get('nothing')).status, 404);
+    assert.equal(seen.length, before);
+  },
+
+  async 'адреса: якщо hoe.com.ua недоступний, сервер так і каже'() {
+    globalThis.fetch = async () => { throw new Error('connection refused'); };
+    const res = await worker.fetch(new Request(`https://svitlo.example/address/settlements?q=${encodeURIComponent('Хмельн')}`), {});
+    assert.equal(res.status, 502);
+    assert.equal((await res.json()).error, 'hoe.com.ua не відповідає');
+    globalThis.fetch = async () => new Response('<html>502</html>', { status: 502 });
+    const res2 = await worker.fetch(new Request('https://svitlo.example/address/houses?street=1'), {});
+    assert.equal(res2.status, 502);
   },
 };
 

@@ -1,10 +1,10 @@
-import { LIVE_RELAY, SERVER_URL, TELEGRAM_BOT } from './config.js?v=6';
-import * as L from './logic.js?v=6';
-import { NewsFeed, NEWS_HOURS } from './news.js?v=6';
-import { parseSchedule } from './parser.js?v=6';
-import * as Push from './push.js?v=6';
-import { NEWS_GROUPS, SOURCES, telegramName } from './sources.js?v=6';
-import { LANG_NAMES, Translator } from './translate.js?v=6';
+import { LIVE_RELAY, SERVER_URL, TELEGRAM_BOT } from './config.js?v=7';
+import * as L from './logic.js?v=7';
+import { NewsFeed, NEWS_HOURS } from './news.js?v=7';
+import { parseSchedule } from './parser.js?v=7';
+import * as Push from './push.js?v=7';
+import { NEWS_GROUPS, SOURCES, telegramName } from './sources.js?v=7';
+import { LANG_NAMES, Translator } from './translate.js?v=7';
 
 const SOURCE_URL = 'https://hoe.com.ua/page/pogodinni-vidkljuchennja';
 const SAVED_URL = 'data/schedule.json';
@@ -149,16 +149,232 @@ function dial(intervals, nowMin) {
 }
 
 // ------------------------------------------------------------ вибір підчерги
-const chipsHtml = () => `<div class="chips" role="group" aria-label="Підчерги">${L.SUBQUEUES.map((sq) =>
+const chipsHtml = (list = L.SUBQUEUES, label = 'Підчерги') => `<div class="chips" role="group" aria-label="${label}">${list.map((sq) =>
   `<button type="button" class="chip" data-sq="${sq}" aria-pressed="${state.subqueues.includes(sq)}">${sq}</button>`).join('')}</div>`;
 
 function renderPickers() {
   const showHero = !state.subqueues.length || state.editing;
+  const find = addressOn ? '<a href="#address">Знайдіть за адресою</a>' : `<a href="${ADDRESS_SITE}" target="_blank" rel="noopener">Знайдіть за адресою</a>`;
   $('#hero-picker').hidden = !showHero;
   put('#hero-picker', !showHero ? '' : `<div class="hero-picker-head"><h1>${state.subqueues.length ? 'Мої підчерги' : 'Оберіть свою підчергу'}</h1>
     ${state.subqueues.length ? '<button type="button" class="pill-btn strong" data-action="done">Готово</button>' : ''}</div>${chipsHtml()}
-    <p class="hero-hint">Не знаєте свою? <a href="https://hoe.com.ua/shutdown/queue" target="_blank" rel="noopener">Знайдіть за адресою</a></p>`);
+    <p class="hero-hint">Не знаєте свою? ${find}</p>`);
   put('#settings-picker', chipsHtml());
+}
+
+/** Зберігає обрані підчерги й оновлює все, що від них залежить: екран, сповіщення, підписку на сервері. */
+function saveSubqueues(list, active = state.active) {
+  state.subqueues = L.SUBQUEUES.filter((sq) => list.includes(sq));
+  state.active = active;
+  store.set('gpv.subqueues', state.subqueues);
+  store.set('gpv.active', state.active);
+  resetChangeBaseline();
+  render();
+  checkReminders(Date.now());
+  syncPush();
+}
+
+// ------------------------------------------------------------ пошук підчерги за адресою
+// Ті самі кроки, що у формі на hoe.com.ua: населений пункт → вулиця → будинок. Застосунок не може питати сайт напряму
+// (немає CORS), тому запити йдуть через свій сервер (worker/). Без сервера лишається посилання на hoe.com.ua.
+const ADDRESS_SITE = 'https://hoe.com.ua/shutdown/queue';
+const OPERATOR_BOT = 'https://hoe.com.ua/post/chat-boti-mesendzher.html';
+const addressOn = Boolean(SERVER_URL);
+const MAX_OPTIONS = 12;
+const addr = { town: null, street: null, house: '', result: null }; // town і street: {id, name}
+
+class AddressError extends Error {}
+
+async function addressApi(path) {
+  let res;
+  try {
+    res = await fetch(`${SERVER_URL.replace(/\/$/, '')}/address/${path}`, { signal: AbortSignal.timeout?.(20_000) });
+  } catch {
+    throw new AddressError('немає звʼязку із сервером');
+  }
+  const body = await res.json().catch(() => null);
+  if (!res.ok || body == null) throw Object.assign(new AddressError(body?.error || `сервер відповів помилкою ${res.status}`), { status: res.status });
+  return body;
+}
+
+const addrField = (name) => $(`#address [data-field="${name}"]`);
+
+/** «м. Хмельницький (Хмельницька громада)» → назва жирним, громада дрібно. */
+function placeHtml(name) {
+  const m = /^(.*?)\s*\(([^()]*)\)$/.exec(name);
+  return m ? `${esc(m[1])} <small>${esc(m[2])}</small>` : esc(name);
+}
+
+function addressStatus(html = '', error = false) {
+  const el = $('#addr-status');
+  el.classList.toggle('warn', error);
+  el.innerHTML = html;
+}
+
+const addressFailed = (err) => addressStatus(`Не вдалося: ${esc(err instanceof AddressError ? err.message : 'немає звʼязку із сервером')}.
+  Спробуйте ще раз або <a href="${ADDRESS_SITE}" target="_blank" rel="noopener">знайдіть на hoe.com.ua</a>.`, true);
+
+/** Показує крок, на якому зараз користувач: що вже обрано, яке поле заповнювати далі. */
+function syncAddress() {
+  for (const name of ['town', 'street']) {
+    const box = addrField(name), item = addr[name];
+    box.querySelector('.addr-chosen').hidden = !item;
+    box.querySelector('.addr-chosen b').innerHTML = item ? placeHtml(item.name) : '';
+    box.querySelector('input').hidden = Boolean(item);
+    if (item) box.querySelector('.addr-options').innerHTML = '';
+  }
+  addrField('street').hidden = !addr.town;
+  addrField('house').hidden = !addr.street;
+  renderAddressResult();
+}
+
+/** Поле з підказками: населений пункт або вулиця. Шукаємо, коли людина на мить перестала друкувати. */
+function addressSearch(name, path) {
+  const box = addrField(name), input = box.querySelector('input'), options = box.querySelector('.addr-options');
+  let timer, seq = 0;
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    const q = input.value.trim(), my = ++seq;
+    if (q.length < 2) {
+      options.innerHTML = '';
+      addressStatus();
+      return;
+    }
+    timer = setTimeout(async () => {
+      const town = addr.town;
+      const stale = () => my !== seq || addr.town !== town; // уже надруковано інше або обрано інший населений пункт
+      addressStatus('Шукаю…');
+      try {
+        const list = await addressApi(path(q));
+        if (stale()) return;
+        options.innerHTML = list.slice(0, MAX_OPTIONS).map((x) =>
+          `<button type="button" class="addr-option" data-addr-pick="${name}" data-id="${x.id}" data-name="${esc(x.name)}">${placeHtml(x.name)}</button>`).join('');
+        addressStatus(!list.length ? `Нічого не знайдено. Спробуйте частину назви, напр. «${name === 'town' ? 'Хмельн' : 'Проскур'}».`
+          : list.length > MAX_OPTIONS ? 'Є й інші варіанти: допишіть назву.' : '');
+      } catch (err) {
+        if (stale()) return;
+        options.innerHTML = '';
+        if (err.status === 400) addressStatus(); // напр. «м. Х»: після «м.» лишилася одна літера
+        else addressFailed(err);
+      }
+    }, 350);
+  });
+  // Enter на клавіатурі обирає перший варіант
+  input.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    options.querySelector('button')?.click();
+  });
+}
+
+async function loadHouses() {
+  const select = $('#addr-house'), street = addr.street;
+  select.innerHTML = '<option value="">Завантажую…</option>';
+  select.disabled = true;
+  try {
+    const houses = await addressApi(`houses?street=${street.id}`);
+    if (addr.street !== street) return; // поки чекали, обрали іншу вулицю
+    select.innerHTML = `<option value="">${houses.length ? 'Оберіть номер' : 'Будинків не знайдено'}</option>`
+      + houses.map((h) => `<option>${esc(h)}</option>`).join('');
+    select.disabled = !houses.length;
+    addressStatus(houses.length ? '' : `Для цієї вулиці на hoe.com.ua немає списку будинків. Спробуйте
+      <a href="${ADDRESS_SITE}" target="_blank" rel="noopener">на сайті</a> або зверніться до Хмельницькобленерго.`);
+  } catch (err) {
+    if (addr.street !== street) return;
+    select.innerHTML = '<option value="">Не завантажилося</option>';
+    addressFailed(err);
+  }
+}
+
+async function loadQueues(house) {
+  const street = addr.street;
+  addr.house = house;
+  addr.result = null;
+  renderAddressResult();
+  if (!house) return addressStatus();
+  addressStatus('Шукаю підчергу…');
+  try {
+    const result = await addressApi(`queues?street=${street.id}&house=${encodeURIComponent(house)}`);
+    if (addr.street !== street || addr.house !== house) return;
+    addr.result = result;
+    addressStatus();
+  } catch (err) {
+    if (addr.street !== street || addr.house !== house) return;
+    addressFailed(err);
+  }
+  renderAddressResult();
+}
+
+function renderAddressResult() {
+  if (!addressOn) return;
+  const r = addr.result;
+  const where = r && `${addr.street.name}, ${addr.house}`;
+  const toSchedule = '<a class="btn small" href="#power">Показати графік</a>';
+  let html = '';
+  if (r && !r.subqueues.length) {
+    html = `<div class="addr-result"><p><b>Сайт не знайшов підчерги для цієї адреси.</b></p>
+      ${r.text ? `<p class="muted small">Відповідь hoe.com.ua: «${esc(r.text)}»</p>` : ''}
+      <p class="small">Перевірте <a href="${ADDRESS_SITE}" target="_blank" rel="noopener">на hoe.com.ua</a> або зверніться до Хмельницькобленерго.</p></div>`;
+  } else if (r?.subqueues.length === 1) {
+    const [sq] = r.subqueues;
+    const mine = state.subqueues.includes(sq);
+    const buttons = mine
+      ? `<p class="ok-dot">Підчергу ${sq} обрано</p>${toSchedule}`
+      : state.subqueues.length
+        ? `<button type="button" class="btn primary-solid" data-addr-set="${sq}">Обрати лише ${sq}</button>
+           <button type="button" class="btn ghost" data-addr-add="${sq}">Додати до моїх</button>`
+        : `<button type="button" class="btn primary" data-addr-set="${sq}">Обрати підчергу ${sq}</button>`;
+    html = `<div class="addr-result"><p class="small muted">${esc(where)}</p><p class="addr-answer">Підчерга <b>${sq}</b></p>
+      <div class="row-btns">${buttons}</div></div>`;
+  } else if (r) {
+    const anyMine = r.subqueues.some((sq) => state.subqueues.includes(sq));
+    html = `<div class="addr-result"><p class="small muted">${esc(where)}</p>
+      <p class="addr-answer">Підчерги <b>${r.subqueues.join(', ')}</b></p>
+      <p class="small">Будинок має кілька приєднань до мережі, тому належить до кількох підчерг. Натисніть свою (можна кілька).
+        Яка саме у вашій квартирі, підкаже <a href="${OPERATOR_BOT}" target="_blank" rel="noopener">чат-бот Хмельницькобленерго</a>.</p>
+      ${chipsHtml(r.subqueues, 'Підчерги цієї адреси')}${anyMine ? `<div class="row-btns">${toSchedule}</div>` : ''}</div>`;
+  }
+  put('#addr-result', html);
+}
+
+if (addressOn) {
+  $('#address').hidden = false;
+  $('#addr-fallback').hidden = true;
+  addressSearch('town', (q) => `settlements?q=${encodeURIComponent(q)}`);
+  addressSearch('street', (q) => `streets?settlement=${addr.town.id}&q=${encodeURIComponent(q)}`);
+  $('#addr-house').addEventListener('change', (e) => loadQueues(e.target.value));
+
+  $('#address').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.addrPick) {
+      const item = { id: Number(b.dataset.id), name: b.dataset.name };
+      if (b.dataset.addrPick === 'town') {
+        Object.assign(addr, { town: item, street: null, house: '', result: null });
+        $('#addr-street').value = '';
+        addrField('street').querySelector('.addr-options').innerHTML = ''; // вулиці попереднього населеного пункту
+        syncAddress();
+        $('#addr-street').focus();
+      } else {
+        Object.assign(addr, { street: item, house: '', result: null });
+        syncAddress();
+        loadHouses();
+      }
+      addressStatus();
+    } else if (b.dataset.addrChange) {
+      const name = b.dataset.addrChange;
+      Object.assign(addr, name === 'town' ? { town: null, street: null } : { street: null }, { house: '', result: null });
+      syncAddress();
+      addressStatus();
+      const input = $(`#addr-${name}`);
+      input.focus();
+      input.dispatchEvent(new Event('input')); // знову показати варіанти для вже введеного тексту
+    } else if (b.dataset.addrSet || b.dataset.addrAdd) {
+      const sq = b.dataset.addrSet || b.dataset.addrAdd;
+      saveSubqueues(b.dataset.addrSet ? [sq] : [...state.subqueues, sq], sq);
+      toast(`Підчергу ${sq} обрано`);
+    }
+  });
 }
 
 // ------------------------------------------------------------ верх екрана «Світло»
@@ -507,6 +723,7 @@ function render() {
   renderNotify();
   renderCalendar();
   renderSources();
+  renderAddressResult(); // кнопки «Обрати» залежать від уже обраних підчерг
 }
 
 function showView(view) {
@@ -521,10 +738,23 @@ function showView(view) {
   if (state.view === 'news') refreshNews();
 }
 
-window.addEventListener('hashchange', () => {
-  showView(location.hash.slice(1));
+// #address (посилання «Знайдіть за адресою») відкриває пошук у «Налаштуваннях»
+function route() {
+  const hash = location.hash.slice(1);
+  if (hash === 'address') {
+    history.replaceState(null, '', '#settings');
+    showView('settings');
+    if (addressOn) {
+      $('#address').scrollIntoView({ block: 'start' });
+      if (!addr.town) $('#addr-town').focus({ preventScroll: true });
+      return;
+    }
+  } else {
+    showView(hash);
+  }
   window.scrollTo({ top: 0 });
-});
+}
+window.addEventListener('hashchange', route);
 
 // ------------------------------------------------------------ сповіщення
 async function notify(title, body, tag) {
@@ -684,15 +914,8 @@ document.addEventListener('click', async (e) => {
   if (t.dataset.sq) {
     const sq = t.dataset.sq;
     const adding = !state.subqueues.includes(sq);
-    state.subqueues = L.SUBQUEUES.filter((x) => (x === sq ? adding : state.subqueues.includes(x)));
     if (state.view === 'power') state.editing = true; // не ховати вибір, доки не натиснуто «Готово»
-    if (adding) state.active = sq;
-    store.set('gpv.subqueues', state.subqueues);
-    store.set('gpv.active', state.active);
-    resetChangeBaseline();
-    render();
-    checkReminders(Date.now());
-    syncPush();
+    saveSubqueues(adding ? [...state.subqueues, sq] : state.subqueues.filter((x) => x !== sq), adding ? sq : state.active);
   } else if (t.dataset.active) {
     state.active = t.dataset.active;
     store.set('gpv.active', state.active);
@@ -840,7 +1063,7 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch((err) => console.warn('Service worker не зареєстровано', err));
 }
 
-showView(location.hash.slice(1));
+route();
 load();
 initPush();
 setInterval(tick, TICK_MS);

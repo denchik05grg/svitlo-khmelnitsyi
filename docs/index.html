@@ -14,8 +14,8 @@
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preload" href="fonts/onest-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=6">
-  <script type="module" src="app.js?v=6"></script>
+  <link rel="stylesheet" href="style.css?v=7">
+  <script type="module" src="app.js?v=7"></script>
 </head>
 <body>
   <header class="appbar">
@@ -85,8 +85,31 @@
       <section class="card" aria-labelledby="pick-title">
         <h2 id="pick-title">Моя підчерга</h2>
         <div id="settings-picker"></div>
-        <p class="hint">Можна обрати кілька. Не знаєте свою?
-          <a href="https://hoe.com.ua/shutdown/queue" target="_blank" rel="noopener">Знайдіть її за адресою на hoe.com.ua</a>.</p>
+        <p class="hint">Можна обрати кілька.<span id="addr-fallback"> Не знаєте свою?
+          <a href="https://hoe.com.ua/shutdown/queue" target="_blank" rel="noopener">Знайдіть її за адресою на hoe.com.ua</a>.</span></p>
+
+        <!-- Пошук за адресою через сервер (worker/), ті самі кроки, що у формі на hoe.com.ua -->
+        <div id="address" class="address" hidden>
+          <h3>Знайти за адресою</h3>
+          <div class="addr-field" data-field="town">
+            <label for="addr-town">Населений пункт</label>
+            <div class="addr-chosen" hidden><b></b><button type="button" class="btn small ghost" data-addr-change="town">Змінити</button></div>
+            <input id="addr-town" class="addr-input" type="text" placeholder="Напр. Хмельницький" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
+            <div class="addr-options" role="group" aria-label="Знайдені населені пункти"></div>
+          </div>
+          <div class="addr-field" data-field="street" hidden>
+            <label for="addr-street">Вулиця</label>
+            <div class="addr-chosen" hidden><b></b><button type="button" class="btn small ghost" data-addr-change="street">Змінити</button></div>
+            <input id="addr-street" class="addr-input" type="text" placeholder="Лише назва, без «вул.»" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
+            <div class="addr-options" role="group" aria-label="Знайдені вулиці"></div>
+          </div>
+          <div class="addr-field" data-field="house" hidden>
+            <label for="addr-house">Будинок</label>
+            <select id="addr-house" class="addr-input"></select>
+          </div>
+          <p id="addr-status" class="addr-status" role="status"></p>
+          <div id="addr-result"></div>
+        </div>
       </section>
 
       <section class="card" aria-labelledby="notify-title">
