@@ -14,8 +14,8 @@
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preload" href="fonts/onest-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=7">
-  <script type="module" src="app.js?v=7"></script>
+  <link rel="stylesheet" href="style.css?v=8">
+  <script type="module" src="app.js?v=8"></script>
 </head>
 <body>
   <header class="appbar">
@@ -54,6 +54,14 @@
             <div id="tabs" class="segmented" role="group" aria-label="День"></div>
           </div>
           <div id="day"></div>
+        </section>
+
+        <section id="weather-card" class="card weather" aria-labelledby="weather-title" hidden>
+          <div class="card-head">
+            <h2 id="weather-title">Погода</h2>
+            <span id="weather-place" class="muted small"></span>
+          </div>
+          <div id="weather"></div>
         </section>
 
         <section class="card" aria-labelledby="all-title">
@@ -127,6 +135,11 @@
       <section class="card" aria-labelledby="cal-title">
         <h2 id="cal-title">Календар</h2>
         <div id="calendar"></div>
+      </section>
+
+      <section class="card" aria-labelledby="weather-set-title">
+        <h2 id="weather-set-title">Погода</h2>
+        <label class="switch with-note"><span>Показувати погоду на вкладці «Світло»<small>Хмельницький, прогноз Open-Meteo. Години без світла позначено в погодинному прогнозі.</small></span><input type="checkbox" role="switch" data-pref="weather"></label>
       </section>
 
       <section class="card" aria-labelledby="sources-title">

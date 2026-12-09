@@ -261,6 +261,48 @@ p { margin: 0; }
 .segmented.wide { display: flex; }
 .segmented.wide button { flex: 1; padding: 0 4px; }
 
+/* ---------- погода */
+.wx-now { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 14px; }
+.wx-icon { font-size: 2.75rem; line-height: 1; }
+.wx-main b { display: block; font-size: 2.25rem; font-weight: 800; letter-spacing: -.03em; line-height: 1; font-variant-numeric: tabular-nums; }
+.wx-main span { display: block; margin-top: 4px; font-size: .875rem; color: var(--muted); }
+.wx-meta {
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; margin: 8px 0 0; padding: 0; list-style: none;
+  font-size: .875rem; line-height: 1.5; color: var(--muted);
+}
+.wx-meta li { white-space: nowrap; }
+.wx-meta li:not(:last-child)::after { content: "·"; margin: 0 8px; } /* крапка лишається в кінці рядка, якщо далі перенос */
+@media (min-width: 480px) {
+  .wx-now { grid-template-columns: auto auto 1fr; }
+  .wx-meta { grid-column: auto; display: block; justify-self: end; margin: 0; font-size: .8125rem; text-align: right; }
+  .wx-meta li::after { content: none !important; }
+}
+.wx-out {
+  display: flex; align-items: baseline; gap: 10px; margin-top: 14px; padding: 10px 12px; border-radius: 14px;
+  background: var(--out-soft); font-size: .9375rem; line-height: 1.35;
+}
+.wx-out i { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--out); transform: translateY(-1px); }
+.wx-hours {
+  display: flex; gap: 6px; margin: 14px -16px 0; padding: 0 16px 4px; list-style: none; scroll-padding-inline: 16px;
+  overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+}
+@media (min-width: 480px) { .wx-hours { margin-inline: -20px; padding-inline: 20px; scroll-padding-inline: 20px; } }
+.wx-hours::-webkit-scrollbar { display: none; }
+.wx-hour {
+  flex: none; display: grid; justify-items: center; gap: 2px; min-width: 54px; padding: 8px 4px 6px; border-radius: 14px;
+  background: var(--surface-2); scroll-snap-align: start; font-variant-numeric: tabular-nums;
+}
+.wx-hour span { font-size: .75rem; color: var(--muted); }
+.wx-hour i { font-style: normal; font-size: 1.25rem; line-height: 1.4; }
+.wx-hour b { font-weight: 700; font-size: .9375rem; }
+.wx-hour small { min-height: 1em; font-size: .6875rem; line-height: 1; color: var(--link); }
+.wx-hour.out { background: var(--out-soft); box-shadow: inset 0 -3px 0 var(--out); }
+.wx-hour.midnight { margin-left: 8px; }
+.weather .legend { margin-top: 10px; }
+.wx-tomorrow { margin-top: 12px; font-size: .9375rem; }
+.wx-source { margin-top: 10px; font-size: .75rem; color: var(--faint); }
+.wx-source a { color: inherit; }
+
 /* ---------- шкала доби */
 .queue + .queue { margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--line); }
 .queue-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; }
@@ -394,7 +436,7 @@ p { margin: 0; }
   content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%;
   background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 20%); transition: transform .15s;
 }
-.translate-switch small { display: block; margin-top: 2px; font-size: .8125rem; line-height: 1.35; color: var(--muted); }
+.translate-switch small, .with-note small { display: block; margin-top: 2px; font-size: .8125rem; line-height: 1.35; color: var(--muted); }
 .translate-switch { margin-bottom: 4px; border-bottom: 1px solid var(--line); }
 .switch input:checked { background: var(--accent); }
 .switch input:checked::after { transform: translateX(20px); background: var(--accent-ink); }

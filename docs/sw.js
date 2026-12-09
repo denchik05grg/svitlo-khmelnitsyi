@@ -1,8 +1,8 @@
 // Service worker: робота офлайн (останній завантажений графік), push-сповіщення від сервера і показ сповіщень на Android.
-const CACHE = 'gpv-v7';
+const CACHE = 'gpv-v8';
 const SHELL = [
   './', './index.html', './style.css', './app.js', './logic.js', './parser.js', './config.js', './news.js', './push.js',
-  './sources.js', './translate.js', './manifest.webmanifest',
+  './sources.js', './translate.js', './weather.js', './manifest.webmanifest',
   './fonts/onest-cyrillic.woff2', './fonts/onest-latin.woff2',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
 ];

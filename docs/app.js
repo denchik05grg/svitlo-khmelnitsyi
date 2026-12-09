@@ -1,16 +1,19 @@
-import { LIVE_RELAY, SERVER_URL, TELEGRAM_BOT } from './config.js?v=7';
-import * as L from './logic.js?v=7';
-import { NewsFeed, NEWS_HOURS } from './news.js?v=7';
-import { parseSchedule } from './parser.js?v=7';
-import * as Push from './push.js?v=7';
-import { NEWS_GROUPS, SOURCES, telegramName } from './sources.js?v=7';
-import { LANG_NAMES, Translator } from './translate.js?v=7';
+import { LIVE_RELAY, SERVER_URL, TELEGRAM_BOT } from './config.js?v=8';
+import * as L from './logic.js?v=8';
+import { NewsFeed, NEWS_HOURS } from './news.js?v=8';
+import { parseSchedule } from './parser.js?v=8';
+import * as Push from './push.js?v=8';
+import { NEWS_GROUPS, SOURCES, telegramName } from './sources.js?v=8';
+import { LANG_NAMES, Translator } from './translate.js?v=8';
+import * as W from './weather.js?v=8';
 
 const SOURCE_URL = 'https://hoe.com.ua/page/pogodinni-vidkljuchennja';
 const SAVED_URL = 'data/schedule.json';
 const REFRESH_MS = 5 * 60_000; // як часто звіряти графік, поки застосунок відкритий
 const RETRY_MS = 2 * 60_000;   // коли пробувати ще раз, якщо звірити не вдалося
 const TICK_MS = 15_000;        // як часто оновлювати відлік і перевіряти сповіщення
+const WEATHER_MS = 30 * 60_000;      // як часто оновлювати погоду
+const WEATHER_RETRY_MS = 5 * 60_000; // коли пробувати ще раз, якщо погода не завантажилася
 const LEAD_OPTIONS = [15, 30, 60, 0];
 const VIEWS = ['power', 'news', 'settings'];
 const NEWS_PAGE = 60;
@@ -49,6 +52,7 @@ const state = {
   sourcesOn: store.get('gpv.sources', {}),
   ownChannels: store.get('gpv.ownChannels', []),
   translate: store.get('gpv.translate', true),
+  weather: store.get('gpv.weather', true),
   nudgeHidden: store.get('gpv.nudgeHidden', false),
 };
 
@@ -522,6 +526,97 @@ function renderAll(nowMs) {
   put('#all', `<div class="all-row head"><span></span>${TICKS}</div>${rows}${LEGEND}`);
 }
 
+// ------------------------------------------------------------ погода
+// Open-Meteo дозволяє запити з інших сайтів, тож телефон питає його напряму, без сервера. Остання копія
+// зберігається, щоб погода була видна й без інтернету.
+let forecast = store.get('gpv.forecast', null);
+let weatherLoading = false, weatherFailed = false, weatherTriedAt = 0;
+
+async function loadWeather() {
+  weatherLoading = true;
+  weatherTriedAt = Date.now();
+  try {
+    const res = await fetch(W.WEATHER_URL, { signal: AbortSignal.timeout?.(20_000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    forecast = W.parseForecast(await res.json(), Date.now());
+    store.set('gpv.forecast', forecast);
+    weatherFailed = false;
+  } catch (err) {
+    console.warn('Погода не завантажилася', err);
+    weatherFailed = true;
+  }
+  weatherLoading = false;
+  renderWeather(Date.now());
+}
+
+/** Оновлює погоду, якщо копія старіша за пів години (і не пробували щойно). */
+function maybeLoadWeather(now = Date.now()) {
+  if (state.weather && !weatherLoading && now - (forecast?.asOf ?? 0) > WEATHER_MS && now - weatherTriedAt > WEATHER_RETRY_MS) loadWeather();
+}
+
+function renderWeather(nowMs) {
+  $('#weather-card').hidden = !state.weather;
+  if (!state.weather) return;
+  put('#weather-place', esc(W.WEATHER_PLACE));
+  const hours = W.upcomingHours(forecast, nowMs, 24);
+  if (!hours.length) { // ще не завантажено або збережена копія зовсім застаріла
+    put('#weather', `<p class="empty">${weatherFailed && !weatherLoading ? 'Погода не завантажилася. Спробую ще раз за кілька хвилин.' : 'Завантажую погоду…'}</p>`);
+    return;
+  }
+
+  // «Зараз»: свіжі дані поточної погоди, а якщо копія старша за 3 години, то прогноз на цю годину
+  const fresh = nowMs - forecast.asOf < 3 * 3_600_000;
+  const now = fresh ? forecast.current : { ...hours[0], feels: null, wind: null };
+  const desc = W.describeWeather(now.code, now.day);
+  const today = forecast.days.find((d) => d.date === L.kyivDate(nowMs));
+  const tomorrow = forecast.days.find((d) => d.date === L.addDays(L.kyivDate(nowMs), 1));
+  const meta = [
+    now.feels != null && `Відчувається як ${W.fmtTemp(now.feels)}`,
+    now.wind != null && `Вітер ${Math.round(now.wind)} м/с`,
+    today && `Сьогодні ${W.fmtRange(today.min, today.max)}`,
+  ].filter(Boolean);
+
+  // Відключення поруч із погодою: скільки буде на вулиці, коли не буде світла
+  const sq = state.active;
+  const outages = sq && state.data ? L.mergedOutages(state.data, sq) : [];
+  const ow = W.outageWeather(forecast, outages, nowMs);
+  const whose = state.subqueues.length > 1 ? ` (підчерга ${sq})` : '';
+  let outLine = '';
+  if (ow?.now) {
+    outLine = `Зараз без світла до ${spanText(ow.start, ow.end).split('–')[1]}${whose}: на вулиці\u00a0${W.fmtRange(ow.min, ow.max)}`;
+  } else if (ow) {
+    const day = L.dayWord(L.kyivDate(ow.start), nowMs);
+    outLine = `Відключення ${day} ${spanText(ow.start, ow.end)}${whose}: на вулиці\u00a0${W.fmtRange(ow.min, ow.max)}`;
+  }
+
+  let anyOut = false;
+  const strip = hours.map((h, i) => {
+    const out = W.hourOut(h.at, outages);
+    anyOut ||= out;
+    const d = W.describeWeather(h.code, h.day);
+    const time = L.kyivHM(h.at);
+    const label = `${i === 0 ? 'Зараз' : time}: ${W.fmtTemp(h.temp)}${d.text ? `, ${d.text.toLowerCase()}` : ''}${h.rain >= 30 ? `, опади ${h.rain}%` : ''}${out ? ', без світла' : ''}`;
+    return `<li class="wx-hour${out ? ' out' : ''}${time === '00:00' && i ? ' midnight' : ''}" aria-label="${esc(label)}">
+      <span>${i === 0 ? 'Зараз' : time}</span><i aria-hidden="true">${d.icon}</i><b>${W.fmtTemp(h.temp)}</b><small>${h.rain >= 30 ? `${h.rain}%` : ''}</small></li>`;
+  }).join('');
+
+  const updated = `${L.dayWord(L.kyivDate(forecast.asOf), nowMs)} ${L.atTime(L.kyivHM(forecast.asOf))}`;
+  const oldStrip = $('#weather .wx-hours'), scrolled = oldStrip?.scrollLeft ?? 0; // не скидати прокрутку годин при оновленні
+  put('#weather', `
+    <div class="wx-now">
+      <span class="wx-icon" aria-hidden="true">${desc.icon}</span>
+      <div class="wx-main"><b>${W.fmtTemp(now.temp)}</b><span>${esc(desc.text)}</span></div>
+      <ul class="wx-meta">${meta.map((m) => `<li>${m}</li>`).join('')}</ul>
+    </div>
+    ${outLine ? `<p class="wx-out"><i aria-hidden="true"></i>${outLine}</p>` : ''}
+    <ul class="wx-hours" aria-label="Погода по годинах">${strip}</ul>
+    ${anyOut ? `<div class="legend"><span><i class="out"></i>без світла${whose}</span></div>` : ''}
+    ${tomorrow ? `<p class="wx-tomorrow">Завтра ${W.fmtRange(tomorrow.min, tomorrow.max)}${W.describeWeather(tomorrow.code).text ? `, ${W.describeWeather(tomorrow.code).text.toLowerCase()}` : ''}</p>` : ''}
+    <p class="wx-source">Прогноз <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> · оновлено ${updated}${weatherFailed ? ' · зараз не оновлюється' : ''}</p>`);
+  const newStrip = $('#weather .wx-hours');
+  if (newStrip && newStrip !== oldStrip && scrolled) newStrip.scrollLeft = scrolled;
+}
+
 // ------------------------------------------------------------ «Налаштування»
 function renderNotify() {
   let perm;
@@ -710,6 +805,7 @@ function renderLive() {
     renderStage(now);
     renderFresh(now);
     renderDay(now);
+    renderWeather(now);
     renderAll(now);
   } else if (state.view === 'news') {
     renderNews(now);
@@ -904,6 +1000,7 @@ function tick() {
   else renderLive();
   if (state.view === 'news') refreshNews();
   checkReminders(now);
+  maybeLoadWeather(now);
 }
 
 // ------------------------------------------------------------ події
@@ -1001,7 +1098,12 @@ document.addEventListener('change', (e) => {
     state[pref] = e.target.checked;
     store.set(`gpv.${pref}`, state[pref]);
     if (pref === 'notifyOn') checkReminders(Date.now());
-    if (pref !== 'translate') syncPush(); // переклад — справа лише цього пристрою, серверу про нього знати не треба
+    if (pref === 'weather') {
+      renderWeather(Date.now());
+      maybeLoadWeather();
+    }
+    // переклад і погода — справа лише цього пристрою, серверу про них знати не треба
+    if (pref !== 'translate' && pref !== 'weather') syncPush();
   } else if (source) {
     state.sourcesOn = { ...state.sourcesOn, [source]: e.target.checked };
     store.set('gpv.sources', state.sourcesOn);
@@ -1040,8 +1142,14 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
   if (Date.now() > state.nextLoad - REFRESH_MS + 60_000) load(); // звіряли понад хвилину тому
   else tick();
+  maybeLoadWeather();
 });
-window.addEventListener('online', () => { load(); if (state.view === 'news') refreshNews(); });
+window.addEventListener('online', () => {
+  load();
+  if (state.view === 'news') refreshNews();
+  weatherTriedAt = 0; // інтернет зʼявився: можна пробувати одразу
+  maybeLoadWeather();
+});
 
 // ------------------------------------------------------------ встановлення
 // Браузер надсилає beforeinstallprompt лише тоді, коли застосунок ще не встановлено
@@ -1065,5 +1173,6 @@ if ('serviceWorker' in navigator) {
 
 route();
 load();
+maybeLoadWeather();
 initPush();
 setInterval(tick, TICK_MS);
