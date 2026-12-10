@@ -14,8 +14,8 @@
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preload" href="fonts/onest-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=10">
-  <script type="module" src="app.js?v=10"></script>
+  <link rel="stylesheet" href="style.css?v=11">
+  <script type="module" src="app.js?v=11"></script>
 </head>
 <body>
   <header class="appbar">
@@ -63,6 +63,15 @@
           </div>
           <div id="all"></div>
         </section>
+
+        <!-- Що саме змінилося в графіку за тиждень (сервер: GET /history) -->
+        <section id="history-card" class="card" aria-labelledby="history-title" hidden>
+          <div class="card-head">
+            <h2 id="history-title">Зміни графіка</h2>
+            <div id="history-scope" class="segmented" role="group" aria-label="Чиї зміни показувати"></div>
+          </div>
+          <div id="history"></div>
+        </section>
       </div>
     </section>
 
@@ -74,7 +83,9 @@
           <p id="news-status" class="muted small" role="status"></p>
         </div>
       </div>
+      <div id="recap"></div>
       <div id="news-groups" class="pills" role="group" aria-label="Джерела"></div>
+      <div id="digest" class="digest"></div>
       <div id="news-list" class="news-list"></div>
     </section>
 
@@ -145,6 +156,7 @@
         </div>
         <label class="switch"><span>Повідомляти, коли повертається світло</span><input type="checkbox" role="switch" data-pref="notifyOn"></label>
         <label class="switch"><span>Повідомляти про новий або змінений графік</span><input type="checkbox" role="switch" data-pref="notifyChanges"></label>
+        <label class="switch switch-note"><span>Підсумок дня о 21:00<small>Головні новини дня від ШІ. Також видно вгорі вкладки «Новини».</small></span><input type="checkbox" role="switch" data-pref="notifyRecap"></label>
         <p id="notify-hint" class="hint"></p>
       </section>
 
@@ -155,7 +167,7 @@
 
       <section class="card" aria-labelledby="sources-title">
         <h2 id="sources-title">Джерела новин</h2>
-        <p class="hint first">Світові медіа, незалежні українські видання, техніка, штучний інтелект та ігри. Пости з рекламою відкидаються.</p>
+        <p class="hint first">Місцеві канали Хмельницького, світові медіа, незалежні українські видання, техніка, штучний інтелект та ігри. Пости з рекламою відкидаються.</p>
         <label class="switch translate-switch"><span>Перекладати новини українською<small>З англійської та інших мов, крім російської. Google Перекладач; оригінал — у розгорнутій новині.</small></span><input type="checkbox" role="switch" data-pref="translate"></label>
         <div id="sources"></div>
         <form id="add-channel" class="add-channel" autocomplete="off">

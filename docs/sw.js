@@ -1,8 +1,8 @@
 // Service worker: робота офлайн (останній завантажений графік), push-сповіщення від сервера і показ сповіщень на Android.
 // Версія застосунку: міняйте разом із ?v=N у index.html та імпортах (тест tests/test_release.mjs звіряє).
 // NOTES — коротко, що нового. Відкритий застосунок покаже це в підказці «Вийшла нова версія».
-const CACHE = 'gpv-v10';
-const NOTES = 'Застосунок сам підкаже, коли вийде нова версія.';
+const CACHE = 'gpv-v11';
+const NOTES = 'Зведення новин від ШІ, розділ «Хмельницький», підсумок дня о 21:00 та історія змін графіка.';
 const SHELL = [
   './', './index.html', './style.css', './app.js', './logic.js', './parser.js', './config.js', './news.js', './push.js',
   './sources.js', './translate.js', './weather.js', './manifest.webmanifest',
@@ -61,13 +61,18 @@ self.addEventListener('push', (event) => {
   }));
 });
 
+// Дотик до сповіщення: відкритий застосунок переходить куди треба (напр. ./#recap — до підсумку дня), закритий відкривається там
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const target = new URL(event.notification.data?.url || './', self.registration.scope).href;
+  const target = new URL(event.notification.data?.url || './', self.registration.scope);
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
-      for (const win of windows) if ('focus' in win) return win.focus();
-      return self.clients.openWindow(target);
+      for (const win of windows) {
+        if (!('focus' in win)) continue;
+        if (target.hash) win.postMessage({ type: 'open', hash: target.hash });
+        return win.focus();
+      }
+      return self.clients.openWindow(target.href);
     }),
   );
 });

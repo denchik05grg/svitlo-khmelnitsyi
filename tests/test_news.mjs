@@ -1,6 +1,6 @@
 // Відсіювання рекламних добірок знижок (docs/news.js). Запуск: node tests/test_news.mjs
 import assert from 'node:assert/strict';
-import { isShopping, SHOPPING_GROUPS } from '../docs/news.js';
+import { AD, isShopping, SHOPPING_GROUPS } from '../docs/news.js';
 
 // Справжні заголовки зі стрічок IGN і The Verge (грудень 2026)
 const ads = [
@@ -36,6 +36,14 @@ const tests = {
     assert.equal(isShopping('The Verge’s favorite holiday gifts that cost $50 or less', ['Gadgets', 'Gift Guides']), true);
     assert.equal(isShopping('Amazon’s Echo Time is back down to its Black Friday price', ['Deals', 'Gadgets']), true);
     assert.equal(isShopping('Sony confirms PS6 dev kits', ['Gaming', 'Sony']), false);
+  },
+  'рекламні пости кирилицею відкидає, а схожі новини — ні'() {
+    for (const t of ['Реклама', 'Реклама: знижки тижня', '#реклама', 'Матеріал на правах реклами.', 'Партнерський матеріал', 'Партнерская публикация', 'промо', 'erid: 2SDnje']) {
+      assert.equal(AD.test(t), true, t);
+    }
+    for (const t of ['Рада заборонила рекламу азартних ігор', 'Рекламація товару', 'Програма промоутерів', 'Україна і ЄС посилюють партнерські відносини', 'Новий промокод для ветеранів']) {
+      assert.equal(AD.test(t), false, t);
+    }
   },
   'лише для техніки, ШІ та ігор'() {
     assert.deepEqual([...SHOPPING_GROUPS].sort(), ['ai', 'games', 'tech']);

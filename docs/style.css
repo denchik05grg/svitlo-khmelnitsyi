@@ -538,6 +538,72 @@ body[data-page="weather"] :focus-visible { outline-color: #fff; }
   background: hsl(var(--h) 50% 46%); color: #fff; font-style: normal; font-size: .75rem; font-weight: 800;
 }
 
+/* ---------- зміни графіка */
+.segmented:empty { display: none; }
+.hist + .hist { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.hist-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; }
+.hist-head strong { font-weight: 700; }
+.hist-head time { font-size: .8125rem; color: var(--muted); white-space: nowrap; }
+.hist-q { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); gap: 10px; margin-top: 10px; }
+.hist-q > b { font-weight: 700; font-size: .9375rem; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.hist-q .tl.slim { margin-top: 4px; }
+.hist-q p { margin-top: 6px; font-size: .875rem; line-height: 1.35; font-variant-numeric: tabular-nums; text-wrap: pretty; }
+.hist-q > div > p:first-child { margin-top: 1px; }
+.hist-q s { color: var(--faint); text-decoration-thickness: 1px; }
+.hist-q small { display: block; margin-top: 2px; font-size: .8125rem; color: var(--muted); }
+.hist-text { margin-top: 8px; font-size: .875rem; color: var(--muted); white-space: pre-line; }
+/* нове відключення — смуги, скасоване — лише контур: різниця видна й без кольору */
+.tl-track i.added, .legend i.added {
+  background: repeating-linear-gradient(135deg, var(--out) 0 3px, color-mix(in srgb, var(--out) 45%, var(--surface)) 3px 6px);
+}
+.tl-track i.removed { background: none; border-radius: 4px; box-shadow: inset 0 0 0 1.5px var(--out); }
+.legend i.removed { box-shadow: inset 0 0 0 1.5px var(--out); }
+
+/* ---------- зведення новин і підсумок дня */
+.digest { display: grid; gap: 8px; margin-bottom: 12px; }
+.digest:empty { display: none; }
+.digest-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.digest-go { flex: 1 0 auto; gap: 8px; min-height: 42px; padding: 0 14px; background: var(--accent); color: var(--accent-ink); }
+.digest-go svg { flex: none; fill: currentColor; }
+.digest-go:disabled { opacity: .7; }
+.digest-bar .segmented { flex: 1 0 auto; }
+.digest-bar .segmented button { flex: 1; padding: 0 10px; }
+.digest-card { padding: 14px 16px; border-radius: 20px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); }
+.digest-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.digest-title { font-size: .8125rem; font-weight: 700; color: var(--muted); }
+.digest-close {
+  flex: none; width: 36px; height: 36px; margin: -10px -10px -6px 0; padding: 0; border: 0; border-radius: 12px;
+  background: none; color: var(--muted); font-size: 1.375rem; line-height: 1;
+}
+.digest-card h3, .recap-body h3 { margin-top: 12px; font-size: .9375rem; font-weight: 700; }
+.digest-card ul, .recap-body ul { margin: 6px 0 0; padding-left: 1.15rem; }
+.digest-card li, .recap-body li { margin-top: 5px; line-height: 1.4; text-wrap: pretty; }
+.digest-card li::marker, .recap-body li::marker { color: var(--faint); }
+.digest-card .warn, .digest-card .muted { font-size: .9375rem; }
+.digest-foot { margin-top: 10px; font-size: .8125rem; line-height: 1.35; color: var(--muted); }
+.digest-wait { margin: 8px 0 6px; font-size: .875rem; color: var(--muted); }
+.sk {
+  display: block; height: 12px; margin-top: 10px; border-radius: 6px;
+  background: linear-gradient(90deg, var(--surface-2) 25%, var(--line) 50%, var(--surface-2) 75%) 0 0 / 200% 100%;
+  animation: sk 1.4s linear infinite;
+}
+.sk.short { width: 60%; }
+@keyframes sk { to { background-position: -200% 0; } }
+
+.recap-card { margin-bottom: 10px; border-radius: 20px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); }
+.recap-card summary { display: flex; align-items: center; gap: 12px; padding: 12px 14px; list-style: none; }
+.recap-card summary::-webkit-details-marker { display: none; }
+.recap-icon { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: #2a3672; }
+.recap-icon svg { fill: #ffd76a; }
+.recap-name { flex: 1; min-width: 0; }
+.recap-name b { display: block; font-weight: 700; }
+.recap-name small { display: block; font-size: .8125rem; color: var(--muted); }
+.recap-card summary > svg { flex: none; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .2s; }
+.recap-card[open] summary > svg { transform: rotate(180deg); }
+.recap-body { padding: 0 16px 14px; }
+.recap-body h3:first-child { margin-top: 0; }
+.recap-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; margin-top: 12px; font-size: .8125rem; color: var(--muted); }
+
 /* ---------- налаштування */
 .perm-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 .perm-row strong { display: block; font-weight: 700; }
@@ -560,7 +626,7 @@ body[data-page="weather"] :focus-visible { outline-color: #fff; }
   content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%;
   background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 20%); transition: transform .15s;
 }
-.translate-switch small { display: block; margin-top: 2px; font-size: .8125rem; line-height: 1.35; color: var(--muted); }
+.translate-switch small, .switch-note small { display: block; margin-top: 2px; font-size: .8125rem; line-height: 1.35; color: var(--muted); }
 .translate-switch { margin-bottom: 4px; border-bottom: 1px solid var(--line); }
 .switch input:checked { background: var(--accent); }
 .switch input:checked::after { transform: translateX(20px); background: var(--accent-ink); }

@@ -6,6 +6,7 @@ import { createECDH, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import ece from 'http_ece';
 import worker, { changeMessages, parseAddressQueues } from '../src/index.js';
+import { parseDigest, parseRssLite, parseTelegramLite, recapSources } from '../src/digest.js';
 import { b64u, encrypt, generateVapidKeys, vapidAuth } from '../src/webpush.js';
 
 const fixture = (name) => readFileSync(new URL(`../../tests/fixtures/${name}`, import.meta.url), 'utf8');
@@ -27,10 +28,35 @@ function memoryKV(initial = {}) {
   return {
     data,
     writes: 0,
-    async get(key, type) { const v = data.get(key) ?? null; return v != null && type === 'json' ? JSON.parse(v) : v; },
+    reads: [],
+    async get(key, type) { this.reads.push(key); const v = data.get(key) ?? null; return v != null && type === 'json' ? JSON.parse(v) : v; },
     async put(key, value) { this.writes++; data.set(key, value); },
   };
 }
+
+/** Підроблений Workers AI: записує запити і відповідає заданим текстом (або помилкою). */
+function mockAI(reply = '- Пункт.') {
+  return {
+    calls: [],
+    async run(model, input) {
+      this.calls.push({ model, input });
+      if (reply instanceof Error) throw reply;
+      return { choices: [{ message: { content: reply } }], usage: { prompt_tokens: 1000, completion_tokens: 200, neurons: 15.5 } };
+    },
+  };
+}
+
+// Зразки сторінок: RSS і t.me/s/<канал> у тому вигляді, як їх віддають сайти
+const rssFeed = (items) => `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Стрічка</title>${items.map((i) => `
+  <item><title><![CDATA[${i.title}]]></title><link>https://example.com/${encodeURIComponent(i.title)}</link>
+  <pubDate>${new Date(i.time).toUTCString()}</pubDate><description>${i.desc ?? ''}</description>${(i.cats ?? []).map((c) => `<category>${c}</category>`).join('')}</item>`).join('')}
+</channel></rss>`;
+const tgPage = (posts) => `<html><body><section class="tgme_channel_history">${posts.map((p, n) => `
+  <div class="tgme_widget_message_wrap js-widget_message_wrap"><div class="tgme_widget_message js-widget_message" data-post="chan/${n + 1}">
+  <div class="tgme_widget_message_bubble">${p.html == null ? '<div class="tgme_widget_message_photo_wrap"></div>'
+    : `<div class="tgme_widget_message_text js-message_text" dir="auto">${p.html}</div>`}
+  <div class="tgme_widget_message_footer"><a class="tgme_widget_message_date" href="https://t.me/chan/${n + 1}"><time datetime="${new Date(p.time).toISOString().replace('.000Z', '+00:00')}" class="time">10:15</time></a></div>
+  </div></div></div>`).join('')}</section></body></html>`;
 
 /** Підробляє fetch: сторінка графіка з фікстури і служба push, що записує отримане. */
 function mockNetwork(pageHtml, pushStatus = 201) {
@@ -89,6 +115,209 @@ const tests = {
     assert.deepEqual(sub.subqueues, ['3.1']);
     const bad = await worker.fetch(req({ ...body, subscription: { ...phone.subscription, endpoint: 'https://evil.example/x' } }), env);
     assert.equal(bad.status, 400);
+    // підсумок дня — лише якщо застосунок явно його ввімкнув (старі версії про нього не знають)
+    assert.equal(sub.recap, false);
+    await worker.fetch(req({ ...body, notifyRecap: true }), env);
+    assert.equal(Object.values(await kv.get('subs', 'json'))[0].recap, true);
+  },
+
+  async 'історія змін: сервер записує, що змінилося, і віддає застосунку'() {
+    const kv = memoryKV({ subs: {} });
+    const env = baseEnv(kv);
+    mockNetwork(fixture('2026-11-30.html'));
+    await runTick(env, '2026-11-30T11:29:00Z'); // перше завантаження: порівнювати нема з чим
+    assert.equal(kv.data.has('history'), false);
+
+    const state = await kv.get('state', 'json');
+    const day = state.data.days.find((d) => d.date === '2026-11-30');
+    const real = day.queues['3.1'];
+    day.queues['3.1'] = [[0, 60]]; // ніби раніше графік був інший
+    state.data.asOf -= 60_000;
+    await kv.put('state', JSON.stringify(state));
+    await runTick(env, '2026-11-30T11:35:00Z');
+
+    const res = await worker.fetch(new Request('https://svitlo.example/history'), env);
+    assert.equal(res.headers.get('access-control-allow-origin'), '*');
+    const { entries } = await res.json();
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].at, at('2026-11-30T11:35:00Z'));
+    assert.equal(entries[0].kind, 'changed');
+    assert.deepEqual(entries[0].queues, { '3.1': { before: [[0, 60]], after: real } });
+
+    await runTick(env, '2026-11-30T11:40:00Z'); // графік той самий — нового запису немає
+    assert.equal((await kv.get('history', 'json')).length, 1);
+  },
+
+  async 'зведення: запит до ШІ і відповідь застосунку'() {
+    const kv = memoryKV();
+    const ai = mockAI('Хмельницький:\n- Перший пункт.\n**Україна і світ:**\n- Другий пункт\n* Третій\n');
+    const env = { KV: kv, AI: ai, APP_ORIGIN: 'https://example.github.io' };
+    const call = (body, origin = 'https://example.github.io') => worker.fetch(new Request('https://svitlo.example/digest', {
+      method: 'POST', headers: { 'content-type': 'application/json', ...(origin ? { Origin: origin } : {}) }, body: JSON.stringify(body),
+    }), env);
+    const items = [
+      { src: 'Суспільне Хмельницький', group: 'khm', title: 'Новий маршрут', text: 'х'.repeat(500), time: 2 },
+      { src: 'BBC News', group: 'world', title: 'World news', text: 'y'.repeat(500), time: 1 },
+      { src: 'BBC News', group: 'world', title: '  ', time: 3 },
+    ];
+
+    const res = await call({ group: 'all', period: '3h', items });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('access-control-allow-origin'), '*');
+    assert.deepEqual(await res.json(), {
+      sections: [{ title: 'Хмельницький', items: ['Перший пункт.'] }, { title: 'Україна і світ', items: ['Другий пункт', 'Третій'] }],
+      count: 2,
+    });
+    const { model, input } = ai.calls[0];
+    assert.equal(model, '@cf/google/gemma-4-26b-a4b-it');
+    assert.deepEqual(input.chat_template_kwargs, { enable_thinking: false });
+    assert.match(input.messages[0].content, /Хмельницький:\n- 1–3 пункти/);
+    assert.match(input.messages[0].content, /нічого не вигадуй/);
+    const [head, ...lines] = input.messages[1].content.split('\n');
+    assert.equal(head, 'Новини за останні 3 години (2):');
+    assert.match(lines[0], /^\[Світ · BBC News\] World news — y{199}…$/); // від найстаріших
+    assert.match(lines[1], /^\[Хмельницький · Суспільне Хмельницький\] Новий маршрут — х{319}…$/); // місцевим більше тексту
+    const spentKey = [...kv.data.keys()].find((k) => k.startsWith('ai:'));
+    assert.equal(kv.data.get(spentKey), '16');
+
+    // розділ без підрозділів
+    await call({ group: 'khm', period: 'today', items });
+    assert.match(ai.calls[1].input.messages[0].content, /місцеві новини Хмельницького та області за сьогодні/);
+    assert.match(ai.calls[1].input.messages[0].content, /5–8 найважливіших пунктів/);
+    assert.match(ai.calls[1].input.messages[1].content, /^Новини за сьогодні \(2\):\n\[BBC News\]/);
+
+    // чужий сайт, запит без Origin, неправильний запит — ШІ не викликається
+    assert.equal((await call({ group: 'all', period: '3h', items }, 'https://evil.example')).status, 403);
+    assert.equal((await call({ group: 'all', period: '3h', items }, null)).status, 403);
+    assert.equal((await call({ group: 'russia', period: '3h', items })).status, 400);
+    assert.equal((await call({ group: 'all', period: '5d', items })).status, 400);
+    assert.equal((await call({ group: 'all', period: '1h', items: [] })).status, 200);
+    assert.equal(ai.calls.length, 2);
+    assert.equal((await call({ group: 'ai', period: '1h', items }, 'http://127.0.0.1:8000')).status, 200); // перевірка на компʼютері
+
+    // ліміт на добу
+    kv.data.set(spentKey, '8000');
+    const limited = await call({ group: 'all', period: '3h', items });
+    assert.equal(limited.status, 429);
+    assert.match((await limited.json()).error, /закінчилися/);
+    kv.data.set(spentKey, '0');
+
+    env.AI = mockAI(new Error('3036: Capacity temporarily exceeded'));
+    assert.equal((await call({ group: 'all', period: '3h', items })).status, 503);
+    env.AI = mockAI('   ');
+    assert.equal((await call({ group: 'all', period: '3h', items })).status, 502);
+  },
+
+  async 'зведення: розбір відповіді ШІ'() {
+    assert.deepEqual(parseDigest('## Головне\n1. Перше\n2) Друге\nТретє без маркера\n\n- '), [{ title: 'Головне', items: ['Перше', 'Друге', 'Третє без маркера', '-'] }]);
+    assert.deepEqual(parseDigest('- **Важливо**: щось сталося\n• ще одне'), [{ title: '', items: ['Важливо: щось сталося', 'ще одне'] }]);
+    assert.deepEqual(parseDigest('Порожній розділ:\nТехніка:\n- Пункт'), [{ title: 'Техніка', items: ['Пункт'] }]);
+    assert.deepEqual(parseDigest(''), []);
+    assert.equal(parseDigest(Array.from({ length: 20 }, (_, i) => `- ${i}`).join('\n'))[0].items.length, 10);
+  },
+
+  async 'новини без DOM: RSS, Atom і Telegram'() {
+    const t = at('2026-12-10T08:00:00Z');
+    const feed = rssFeed([
+      { title: 'Tom &amp; Jerry', time: t, desc: '&lt;p&gt;Перший абзац &amp;amp; ще&lt;/p&gt;&lt;img src="x.jpg"&gt;' },
+      { title: 'Реклама: знижки тижня', time: t },
+      { title: 'Save 65% Off a Charging Station', time: t },
+      { title: 'Echo is back down', time: t, cats: ['Deals'] },
+      { title: 'Без дати', time: NaN },
+    ]).replace('<pubDate>Invalid Date</pubDate>', '');
+    const all = parseRssLite(feed);
+    assert.deepEqual(all.map((x) => x.title), ['Tom & Jerry', 'Save 65% Off a Charging Station', 'Echo is back down']);
+    assert.deepEqual(all[0], { title: 'Tom & Jerry', text: 'Перший абзац & ще', time: t });
+    assert.deepEqual(parseRssLite(feed, { dropShopping: true }).map((x) => x.title), ['Tom & Jerry']);
+
+    const atom = '<feed><entry><title type="html">Atom &lt;b&gt;title&lt;/b&gt;</title><published>2026-12-10T08:00:00Z</published><summary>Коротко</summary></entry></feed>';
+    assert.deepEqual(parseRssLite(atom), [{ title: 'Atom title', text: 'Коротко', time: t }]);
+
+    const page = tgPage([
+      { time: t, html: '⚡️Терміново<br/>У Хмельницькому змінять маршрут тролейбуса №5<br/><br/>Деталі <a href="https://x">за посиланням</a>.<br/>Підписатися на канал' },
+      { time: t, html: 'Реклама. Найкращі курси' },
+      { time: t, html: null }, // лише фото
+      { time: t, html: 'Довгий заголовок, якого вистачає самого по собі<br>&quot;Текст&quot; &#128161;' },
+    ]);
+    assert.deepEqual(parseTelegramLite(page), [
+      { title: '⚡️Терміново У Хмельницькому змінять маршрут тролейбуса №5', text: 'Деталі за посиланням.', time: t },
+      { title: 'Довгий заголовок, якого вистачає самого по собі', text: '"Текст" 💡', time: t },
+    ]);
+  },
+
+  async 'підсумок дня: збір новин, ШІ о 21:00 і розсилка'() {
+    const mine = device('https://web.push.apple.com/recap-on');
+    const other = device('https://web.push.apple.com/recap-off');
+    const kv = memoryKV({ subs: {
+      a: { ...mine.subscription, subqueues: [], leadMin: 0, notifyOn: false, notifyChanges: false, recap: true },
+      b: { ...other.subscription, subqueues: [], leadMin: 0, notifyOn: false, notifyChanges: false, recap: false },
+    } });
+    const ai = mockAI('Хмельницький:\n- Змінили маршрут тролейбуса №5.\nУкраїна і світ:\n- Подія дня.\n- Ще подія.\n- Четверта.');
+    const env = { ...baseEnv(kv), AI: ai };
+
+    const today = at('2026-12-10T07:00:00Z'), yesterday = at('2026-12-09T20:00:00Z'); // 09:00 сьогодні і 22:00 учора за Києвом
+    const fetched = [];
+    const pushes = [];
+    globalThis.fetch = async (url, init = {}) => {
+      const href = String(url);
+      if (href.startsWith('https://hoe.com.ua/')) return new Response(fixture('2026-11-30.html'));
+      if (href.startsWith('https://web.push.apple.com/')) {
+        pushes.push({ endpoint: href, body: init.body });
+        return new Response('', { status: 201 });
+      }
+      fetched.push(href);
+      if (href.includes('bbci.co.uk/news/')) return new Response('down', { status: 500 }); // одне джерело не відповідає
+      if (href.startsWith('https://t.me/s/')) {
+        return new Response(tgPage([{ time: yesterday, html: 'Учорашня новина, яка в підсумок не потрапить' },
+          { time: today, html: `Місцева новина з ${href.slice(15)}<br>Подробиці` }]));
+      }
+      return new Response(rssFeed([{ title: `Новина з ${new URL(href).hostname}`, time: today, desc: 'Опис' }]));
+    };
+
+    // 16:50 за Києвом: збір о 16:00 давно закінчився, до 21:00 далеко — сервер навіть не читає стан підсумку
+    await runTick(env, '2026-12-10T14:51:00Z');
+    assert.equal(kv.reads.includes('recap:pool'), false);
+
+    // збір о 20:20: по два джерела щохвилини, крім хвилин, коли сервер завантажує графік
+    for (let m = 20; m < 60; m++) await runTick(env, `2026-12-10T18:${String(m).padStart(2, '0')}:00Z`);
+    const sources = recapSources();
+    assert.equal(sources.length, new Set(fetched).size);
+    assert.equal(fetched.length, sources.length);
+    assert.equal(sources[0].group, 'khm');
+    assert.equal(ai.calls.length, 0);
+
+    await runTick(env, '2026-12-10T19:00:00Z'); // 21:00 — хвилина графіка, чекаємо
+    assert.equal(ai.calls.length, 0);
+    await runTick(env, '2026-12-10T19:01:00Z'); // складає підсумок
+    assert.equal(ai.calls.length, 1);
+    assert.equal(pushes.length, 0);
+    const { input } = ai.calls[0];
+    assert.match(input.messages[0].content, /вечірнього підсумку дня/);
+    const [head, first] = input.messages[1].content.split('\n');
+    assert.match(head, /^Новини за сьогодні \(\d+\):$/);
+    assert.equal(first, '[Хмельницький · Суспільне Хмельницький] Місцева новина з suspilnekhmelnytskyi — Подробиці');
+    assert.doesNotMatch(input.messages[1].content, /Учорашня/);
+    assert.doesNotMatch(input.messages[1].content, /\[Світ · BBC News\]/); // те, що не відповіло, просто пропущено
+    assert.match(input.messages[1].content, /\[Світ · BBC News Україна\]/);
+
+    await runTick(env, '2026-12-10T19:02:00Z'); // розсилає лише тим, хто ввімкнув
+    assert.equal(pushes.length, 1);
+    assert.equal(pushes[0].endpoint, mine.subscription.endpoint);
+    const msg = JSON.parse(mine.decrypt(pushes[0].body));
+    assert.equal(msg.title, '🌙 Підсумок дня');
+    assert.equal(msg.body, '• Змінили маршрут тролейбуса №5.\n• Подія дня.\n• Ще подія.');
+    assert.equal(msg.url, './#recap');
+    assert.equal(msg.tag, 'recap:2026-12-10');
+
+    await runTick(env, '2026-12-10T19:03:00Z'); // більше нічого
+    await runTick(env, '2026-12-10T19:04:00Z');
+    assert.equal(pushes.length, 1);
+    assert.equal(ai.calls.length, 1);
+
+    const recap = await (await worker.fetch(new Request('https://svitlo.example/recap'), env)).json();
+    assert.equal(recap.date, '2026-12-10');
+    assert.equal(recap.at, at('2026-12-10T19:01:00Z'));
+    assert.deepEqual(recap.sections[0], { title: 'Хмельницький', items: ['Змінили маршрут тролейбуса №5.'] });
   },
 
   async 'щохвилинна перевірка: попередження за 30 хв і про увімкнення'() {

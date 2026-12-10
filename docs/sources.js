@@ -1,11 +1,12 @@
 // Джерела стрічки новин. Без DOM: цей файл читає і застосунок, і сервер (worker/), щоб знати, які сайти дозволено.
-//   group: world (найбільші світові медіа) | ua (незалежні українські) | tech (техніка) | ai (штучний інтелект) | games (ігри)
+//   group: khm (Хмельницький і область) | world (найбільші світові медіа) | ua (незалежні українські) | tech (техніка) | ai (штучний інтелект) | games (ігри)
 //   rss: адреса RSS; tg: імʼя публічного Telegram-каналу (читається сторінка t.me/s/<імʼя>)
 //   lang: мова видання (uk не перекладаємо; для своїх каналів мову визначає перекладач, російську теж не перекладаємо)
 //   on: чи ввімкнене джерело за замовчуванням (кожне можна ввімкнути чи вимкнути в налаштуваннях)
 
 export const NEWS_GROUPS = [
   ['all', 'Усе'],
+  ['khm', 'Хмельницький'],
   ['world', 'Світ'],
   ['ua', 'Україна'],
   ['tech', 'Техніка'],
@@ -15,6 +16,12 @@ export const NEWS_GROUPS = [
 ];
 
 export const SOURCES = [
+  { id: 'khm-suspilne', name: 'Суспільне Хмельницький', group: 'khm', lang: 'uk', tg: 'suspilnekhmelnytskyi', on: true },
+  { id: 'khm-council', name: 'Хмельницька міська рада', group: 'khm', lang: 'uk', tg: 'khmcitycouncil', on: true },
+  { id: 'khm-vsim', name: 'Vsim.ua', group: 'khm', lang: 'uk', tg: 'vsimnews', on: true },
+  { id: 'khm-oda', name: 'Голова Хмельницької ОВА', group: 'khm', lang: 'uk', tg: 'khmelnytskaODA', on: true },
+  { id: 'khm-vpo', name: 'Штаб допомоги ВПО', group: 'khm', lang: 'uk', tg: 'Khmelnytskyi_Dopomoga', on: false },
+
   { id: 'bbc', name: 'BBC News', group: 'world', lang: 'en', rss: 'https://feeds.bbci.co.uk/news/world/rss.xml', on: true },
   { id: 'nyt', name: 'The New York Times', group: 'world', lang: 'en', rss: 'https://rss.nytimes.com/services/xml/rss/nyt/World.xml', on: true },
   { id: 'guardian', name: 'The Guardian', group: 'world', lang: 'en', rss: 'https://www.theguardian.com/world/rss', on: true },

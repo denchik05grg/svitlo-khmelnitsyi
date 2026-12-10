@@ -5,7 +5,7 @@ compatibility_date = "2025-09-01"
 workers_dev = true      # адреса https://svitlo.<субдомен>.workers.dev
 preview_urls = false
 
-# Щохвилини: перевірка графіка (раз на 5 хв) і надсилання попереджень
+# Щохвилини: перевірка графіка (раз на 5 хв), надсилання попереджень і збір новин для підсумку дня
 [triggers]
 crons = ["* * * * *"]
 
@@ -14,7 +14,13 @@ crons = ["* * * * *"]
 binding = "KV"
 id = "2c8c02af79764960bb7aa71e29b4447e"
 
+# Безкоштовний ШІ Cloudflare для зведень новин (10 000 «нейронів» на добу; понад ліміт — помилка, а не оплата)
+[ai]
+binding = "AI"
+
 [vars]
+# Адреса застосунку (без шляху): лише з неї сервер приймає запити на зведення новин
+APP_ORIGIN = "https://denchik05grg.github.io"
 # Публічний ключ VAPID (той самий, що в docs/config.js). Приватний — секрет VAPID_PRIVATE_JWK.
 VAPID_PUBLIC_KEY = "BFkmFnt6rx2Xc0eyx_G-HeYIRaqsTy5aF1072gtaDQzFmRMGCNyznwixUZzoEes8xtyo5pkEVi62b_nrBvus9ik"
 # Контакт сервера для служб push (Apple вимагає): адреса вашого сайту на GitHub Pages

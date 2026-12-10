@@ -2,11 +2,16 @@
 //
 // Щохвилини (cron):
 //   * раз на 5 хв завантажує графік з hoe.com.ua і, якщо він змінився, повідомляє про це підписників;
-//   * надсилає push-попередження за 15 / 30 / 60 хв до відключення і (за бажанням) за 5 хв до увімкнення.
+//   * надсилає push-попередження за 15 / 30 / 60 хв до відключення і (за бажанням) за 5 хв до увімкнення;
+//   * записує, що саме змінилося в графіку (історія змін за тиждень);
+//   * збирає новини для підсумку дня і о 21:00 надсилає його (digest.js).
 // HTTP:
 //   GET  /status        чи працює сервер: дні графіка, кількість підписок
 //   GET  /proxy?url=…   сторінка hoe.com.ua, новинного сайту зі списку docs/sources.js або публічного Telegram-каналу
-//   POST /subscribe     зберегти підписку на push і налаштування   {subscription, subqueues, leadMin, notifyOn, notifyChanges}
+//   GET  /history       історія змін графіка за тиждень: {entries: [{at, date, kind, queues, text?}]} (docs/logic.js: scheduleDiff)
+//   POST /digest        зведення розділу новин від ШІ                {group, period, items} → {sections, count}
+//   GET  /recap         останній підсумок дня                        {date, at, sections, count}
+//   POST /subscribe     зберегти підписку на push і налаштування   {subscription, subqueues, leadMin, notifyOn, notifyChanges, notifyRecap}
 //   POST /unsubscribe   видалити підписку                          {endpoint}
 //   POST /test          надіслати пробне сповіщення                {endpoint}
 //   GET  /address/…     пошук підчерги за адресою (ті самі запити, що робить форма https://hoe.com.ua/shutdown/queue):
@@ -15,13 +20,16 @@
 //        houses?street=280957            → ["1", "2", "3А", …]
 //        queues?street=280957&house=3А   → {subqueues: ["3.1"], text}
 //
-// Сховище — Workers KV (привʼязка KV): ключ "subs" (усі підписки) і "state" (останній графік).
+// Сховище — Workers KV (привʼязка KV): "subs" (усі підписки), "state" (останній графік), "history" (зміни графіка),
+// "recap" і "recap:pool" (підсумок дня і новини, зібрані для нього), "ai:<дата>" (скільки ШІ витрачено за добу).
+// ШІ — Workers AI (привʼязка AI), безкоштовний ліміт; APP_ORIGIN — адреса застосунку, якому дозволено просити зведення.
 // Ключі VAPID: VAPID_PUBLIC_KEY (змінна у wrangler.toml) і VAPID_PRIVATE_JWK (секрет: npx wrangler secret put).
 
-import * as L from '../../docs/logic.js?v=10';
-import { parseSchedule } from '../../docs/parser.js?v=10';
-import { PROXY_HOSTS } from '../../docs/sources.js?v=10';
+import * as L from '../../docs/logic.js?v=11';
+import { parseSchedule } from '../../docs/parser.js?v=11';
+import { PROXY_HOSTS } from '../../docs/sources.js?v=11';
 import { sendPush } from './webpush.js';
+import { allowedOrigin, makeDigest, recapMessage, recapTick } from './digest.js';
 
 const SCHEDULE_URL = 'https://hoe.com.ua/page/pogodinni-vidkljuchennja';
 const BOT_UA = 'Mozilla/5.0 (compatible; GPV-notify-bot)';
@@ -49,6 +57,13 @@ export default {
         case 'GET /': return json({ ok: true, service: 'svitlo' });
         case 'GET /status': return await status(env);
         case 'GET /proxy': return await proxy(url.searchParams.get('url'));
+        case 'GET /history': return json({ entries: (await env.KV.get('history', 'json')) ?? [] });
+        case 'GET /recap': return json((await env.KV.get('recap', 'json')) ?? {});
+        case 'POST /digest': {
+          if (!allowedOrigin(request, env)) return json({ error: 'forbidden' }, 403);
+          const { status, data } = await makeDigest(await request.json().catch(() => null), env);
+          return json(data, status);
+        }
         case 'POST /subscribe': return await subscribe(await request.json(), env);
         case 'POST /unsubscribe': return await unsubscribe(await request.json(), env);
         case 'POST /test': return await testPush(await request.json(), env);
@@ -232,6 +247,7 @@ async function subscribe(body, env) {
     leadMin: LEADS.includes(body.leadMin) ? body.leadMin : 30,
     notifyOn: Boolean(body.notifyOn),
     notifyChanges: body.notifyChanges !== false,
+    recap: body.notifyRecap === true, // старі версії застосунку про підсумок не знають: лише якщо ввімкнено явно
   };
   if (JSON.stringify(subs[id]) !== JSON.stringify(entry)) { // не витрачаємо ліміт записів KV, якщо нічого не змінилося
     subs[id] = entry;
@@ -303,18 +319,28 @@ export function reminderMessages(data, sub, tickMs) {
     .map((n) => ({ title: n.title, body: n.body, tag: n.key, ttl: Math.max(60, (n.expires - tickMs) / 1000) }));
 }
 
+/** Дописує в історію, що саме змінилося (перший запуск, коли порівнювати нема з чим, пропускаємо). */
+async function recordHistory(env, oldData, newData, tickMs) {
+  const diff = L.scheduleDiff(oldData, newData, L.kyivDate(tickMs));
+  if (!diff.length) return;
+  const log = L.addHistory(await env.KV.get('history', 'json'), diff.map((d) => ({ at: tickMs, ...d })), tickMs);
+  await env.KV.put('history', JSON.stringify(log));
+}
+
 async function tick(env, tickMs) {
   const [subs, state] = await Promise.all([loadSubs(env), env.KV.get('state', 'json')]);
   const outbox = []; // [id, message]
   let data = state?.data ?? null;
 
-  if (!data || Math.floor(tickMs / MIN) % 5 === 0) {
+  const scheduleMinute = !data || Math.floor(tickMs / MIN) % 5 === 0;
+  if (scheduleMinute) {
     try {
       const fresh = await fetchSchedule(tickMs);
       const merged = L.mergeSources([data, fresh], L.kyivDate(tickMs));
       if (JSON.stringify(merged?.days) !== JSON.stringify(data?.days)) {
         for (const [id, sub] of Object.entries(subs)) for (const m of changeMessages(data, merged, sub, tickMs)) outbox.push([id, m]);
         await env.KV.put('state', JSON.stringify({ data: merged, changedAt: tickMs }));
+        await recordHistory(env, data, merged, tickMs);
       }
       data = merged;
     } catch (err) {
@@ -324,6 +350,14 @@ async function tick(env, tickMs) {
 
   if (data) {
     for (const [id, sub] of Object.entries(subs)) for (const m of reminderMessages(data, sub, tickMs)) outbox.push([id, m]);
+  }
+  try {
+    await recapTick(env, tickMs, {
+      busy: scheduleMinute,
+      send: (recap) => { for (const [id, sub] of Object.entries(subs)) if (sub.recap) outbox.push([id, recapMessage(recap)]); },
+    });
+  } catch (err) {
+    console.warn('Підсумок дня:', err?.message ?? err);
   }
   if (!outbox.length) return;
 

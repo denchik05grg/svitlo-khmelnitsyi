@@ -1,11 +1,11 @@
-import { LIVE_RELAY, SERVER_URL, TELEGRAM_BOT } from './config.js?v=10';
-import * as L from './logic.js?v=10';
-import { NewsFeed, NEWS_HOURS } from './news.js?v=10';
-import { parseSchedule } from './parser.js?v=10';
-import * as Push from './push.js?v=10';
-import { NEWS_GROUPS, SOURCES, telegramName } from './sources.js?v=10';
-import { LANG_NAMES, Translator } from './translate.js?v=10';
-import * as W from './weather.js?v=10';
+import { LIVE_RELAY, SERVER_URL, TELEGRAM_BOT } from './config.js?v=11';
+import * as L from './logic.js?v=11';
+import { NewsFeed, NEWS_HOURS } from './news.js?v=11';
+import { parseSchedule } from './parser.js?v=11';
+import * as Push from './push.js?v=11';
+import { NEWS_GROUPS, SOURCES, telegramName } from './sources.js?v=11';
+import { LANG_NAMES, Translator } from './translate.js?v=11';
+import * as W from './weather.js?v=11';
 
 const SOURCE_URL = 'https://hoe.com.ua/page/pogodinni-vidkljuchennja';
 const SAVED_URL = 'data/schedule.json';
@@ -45,6 +45,13 @@ const state = {
   leadMin: store.get('gpv.leadMin', 30),
   notifyOn: store.get('gpv.notifyOn', false),
   notifyChanges: store.get('gpv.notifyChanges', true),
+  notifyRecap: store.get('gpv.notifyRecap', true),
+  history: store.get('gpv.history', null), // зміни графіка з сервера [{at, date, kind, queues, text?}]; null — ще не завантажено
+  historyAll: false,  // показувати зміни всіх підчерг, а не лише своїх
+  historyMore: false,
+  digestPeriod: store.get('gpv.digestPeriod', '3h'),
+  recap: store.get('gpv.recap', null), // підсумок дня {date, at, sections, count}
+  recapHidden: store.get('gpv.recapHidden', ''),
   installPrompt: null,
   push: { status: 'unknown', sub: null, error: '' }, // unknown (ще не перевірено) | off | on | busy | error
   newsGroup: store.get('gpv.newsGroup', 'all'),
@@ -72,7 +79,10 @@ const notifSupported = 'Notification' in window;
 const canNotify = () => notifSupported && Notification.permission === 'granted';
 const pushActive = () => state.push.status === 'on';
 const hasQueues = (day) => Object.keys(day?.queues ?? {}).length > 0;
-const prefs = () => ({ subqueues: state.subqueues, leadMin: state.leadMin, notifyOn: state.notifyOn, notifyChanges: state.notifyChanges });
+const prefs = () => ({
+  subqueues: state.subqueues, leadMin: state.leadMin, notifyOn: state.notifyOn, notifyChanges: state.notifyChanges, notifyRecap: state.notifyRecap,
+});
+const serverUrl = (path) => `${SERVER_URL.replace(/\/$/, '')}${path}`;
 
 // Перемальовує блок лише тоді, коли він змінився, щоб не збивати фокус і читання з екрана
 const painted = new Map();
@@ -523,6 +533,76 @@ function renderAll(nowMs) {
       <small>${intervals.map((i) => `<span>${L.fmtInterval(i)}</span>`).join(', ') || 'без відключень'}</small></div></div>`;
   }).join('');
   put('#all', `<div class="all-row head"><span></span>${TICKS}</div>${rows}${LEGEND}`);
+}
+
+// ------------------------------------------------------------ зміни графіка
+// Сервер записує кожну зміну графіка (worker/: GET /history), тож видно й те, що змінилося, поки застосунок був закритий.
+const HISTORY_SHOWN = 3;
+let historyAt = 0;
+
+async function loadHistory() {
+  if (!SERVER_URL || Date.now() - historyAt < 60_000) return;
+  historyAt = Date.now();
+  try {
+    const { entries } = await (await request(serverUrl('/history'))).json();
+    if (!Array.isArray(entries)) return;
+    state.history = entries;
+    store.set('gpv.history', entries);
+    if (state.view === 'power') renderHistory(Date.now());
+  } catch (err) {
+    console.warn('Історія змін графіка:', err);
+  }
+}
+
+const intervalsText = (list) => (list.length ? list.map(L.fmtInterval).join(', ') : 'без відключень');
+/** «сьогодні» / «завтра» / «ср 09.12». */
+const onDay = (iso, nowMs) => (iso === L.kyivDate(nowMs) || iso === L.addDays(L.kyivDate(nowMs), 1) ? L.dayWord(iso, nowMs) : L.fmtDayShort(iso));
+
+/** Шкала доби «було → стало»: відключення, що лишилися, нові (смуги) і скасовані (контур). */
+function diffBar(before, after) {
+  const inside = (list, m) => list.some(([s, e]) => s <= m && m < e);
+  const points = [...new Set([0, 1440, ...before.flat(), ...after.flat()].map((m) => Math.min(1440, m)))].sort((a, b) => a - b);
+  let marks = '';
+  for (let i = 0; i < points.length - 1; i++) {
+    const [s, e] = [points[i], points[i + 1]];
+    const was = inside(before, s), now = inside(after, s);
+    if (was || now) marks += `<i${was && now ? '' : ` class="${now ? 'added' : 'removed'}"`} style="left:${pct(s)};width:${pct(e - s)}"></i>`;
+  }
+  return `<div class="tl slim" aria-hidden="true"><div class="tl-track">${marks}</div></div>`;
+}
+
+function historyEntry(e, nowMs) {
+  const head = `${e.kind === 'new' ? 'Опубліковано' : 'Змінено'} графік на ${onDay(e.date, nowMs)}`;
+  const queues = Object.entries(e.queues ?? {});
+  const body = queues.length
+    ? queues.map(([sq, { before, after }]) => `<div class="hist-q"><b>${sq}</b><div>${before == null
+      ? `<p>${esc(intervalsText(after))}</p>`
+      : `${diffBar(before, after)}<p><s>${esc(intervalsText(before))}</s> → ${esc(intervalsText(after))}</p><small>${esc(L.deltaText(before, after))}</small>`}</div></div>`).join('')
+    : `<p class="hist-text">${esc(e.text || 'Графік прибрали з сайту.')}</p>`;
+  return `<article class="hist"><div class="hist-head"><strong>${esc(head)}</strong><time>${esc(L.ago(e.at, nowMs))}</time></div>${body}</article>`;
+}
+
+function renderHistory(nowMs) {
+  const card = $('#history-card');
+  card.hidden = !SERVER_URL || !Array.isArray(state.history);
+  if (card.hidden) return;
+  const mineOnly = state.subqueues.length > 0 && !state.historyAll;
+  put('#history-scope', state.subqueues.length
+    ? [['mine', 'Мої'], ['all', 'Усі']].map(([id, label]) => `<button type="button" data-hist="${id}" aria-pressed="${(id === 'mine') === mineOnly}">${label}</button>`).join('')
+    : '');
+  const list = mineOnly ? L.historyFor(state.history, state.subqueues) : state.history;
+  if (!list.length) {
+    put('#history', `<p class="empty">${state.history.length
+      ? `Твоїх підчерг за останній тиждень зміни не торкалися.`
+      : 'За останній тиждень графік не змінювали. Коли hoe.com.ua його оновить, тут буде видно, що саме змінилося і коли.'}</p>`);
+    return;
+  }
+  const shown = state.historyMore ? list : list.slice(0, HISTORY_SHOWN);
+  const legend = shown.some((e) => e.kind === 'changed' && Object.keys(e.queues ?? {}).length)
+    ? '<div class="legend"><span><i class="out"></i>без світла</span><span><i class="added"></i>додали</span><span><i class="removed"></i>скасували</span></div>' : '';
+  const more = list.length > shown.length
+    ? `<button type="button" class="btn more" data-action="history-more">Показати ще ${list.length - shown.length}</button>` : '';
+  put('#history', shown.map((e) => historyEntry(e, nowMs)).join('') + legend + more);
 }
 
 // ------------------------------------------------------------ погода (вкладка)
@@ -978,15 +1058,161 @@ function newsItem(item, nowMs) {
   </summary>${link || toggle ? `<div class="news-foot">${link}${toggle}</div>` : ''}</details>`;
 }
 
+// ------------------------------------------------------------ новини: зведення від ШІ
+// Кнопка «Зведення» надсилає серверу новини поточного розділу за обраний час, а він просить безкоштовний
+// Workers AI скласти короткий перелік головного (worker/src/digest.js). Готове зведення зберігається на телефоні.
+const DIGEST_PERIODS = [['1h', '1 год', 'за годину'], ['3h', '3 год', 'за 3 години'], ['today', 'Сьогодні', 'за сьогодні']];
+const SPARK = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M11 3.5l1.8 5.2 5.2 1.8-5.2 1.8L11 17.5l-1.8-5.2L4 10.5l5.2-1.8z"/><path d="M18.5 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg>';
+const MOON = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M20 14.6A8.2 8.2 0 0 1 9.4 4a8.2 8.2 0 1 0 10.6 10.6z"/></svg>';
+const digests = store.get('gpv.digests', {}); // {"розділ|період": {at, sig, sections, count, empty?}}
+const dg = { busy: '', error: '', errorKey: '' };
+const digestKey = () => `${state.newsGroup}|${state.digestPeriod}`;
+const newsWord = (n) => (n % 10 === 1 && n % 100 !== 11 ? 'новини' : 'новин'); // «з 21 новини», «з 24 новин»
+
+function saveDigests() {
+  for (const [key, d] of Object.entries(digests)) if (Date.now() - d.at > 24 * 3600_000) delete digests[key];
+  store.set('gpv.digests', digests);
+}
+
+function digestItems(visible, period, nowMs) {
+  const since = period === 'today' ? L.kyivTime(L.kyivDate(nowMs), 0) : nowMs - (period === '1h' ? 1 : 3) * 3600_000;
+  return feed.items(visible, nowMs).filter((x) => x.time >= since);
+}
+
+/** Відбиток набору новин: якщо нових не зʼявилося, ШІ вдруге не питаємо. */
+function signature(items) {
+  let h = 0;
+  for (const x of items) for (let i = 0; i < x.id.length; i++) h = (h * 31 + x.id.charCodeAt(i)) | 0;
+  return `${items.length}:${h}`;
+}
+
+const sectionsHtml = (sections) => sections.map((s) => `${s.title ? `<h3>${esc(s.title)}</h3>` : ''}<ul>${s.items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`).join('');
+
+function renderDigest(nowMs) {
+  if (!SERVER_URL) { put('#digest', ''); return; }
+  const key = digestKey();
+  const [, , long] = DIGEST_PERIODS.find(([id]) => id === state.digestPeriod);
+  const title = `${state.newsGroup === 'all' ? 'Усі новини' : GROUP_NAMES[state.newsGroup] ?? 'Мої'} · ${long}`;
+  const saved = digests[key];
+  // зведення за годину чи три старіє швидко; «за сьогодні» — до кінця дня
+  const fresh = saved && (state.digestPeriod === 'today' ? L.kyivDate(saved.at) === L.kyivDate(nowMs) : nowMs - saved.at < 3 * 3600_000);
+  let card = '';
+  if (dg.busy === key) {
+    card = `<div class="digest-card" aria-busy="true"><div class="digest-head"><p class="digest-title">${esc(title)}</p></div>
+      <p class="digest-wait">ШІ читає новини і складає зведення. Зазвичай це 5–20 секунд.</p><i class="sk"></i><i class="sk"></i><i class="sk short"></i></div>`;
+  } else if (dg.errorKey === key && dg.error) {
+    card = `<div class="digest-card"><p class="warn">${esc(dg.error)}</p></div>`;
+  } else if (fresh) {
+    const foot = saved.count
+      ? `Склав ШІ з ${saved.count} ${newsWord(saved.count)} ${L.atTime(L.kyivHM(saved.at))}. Може помилятися, тож важливе перевір у новинах нижче.` : '';
+    card = `<section class="digest-card" aria-label="Зведення новин"><div class="digest-head"><p class="digest-title">${esc(title)}</p>
+      <button type="button" class="digest-close" data-action="digest-close" aria-label="Сховати зведення" title="Сховати">×</button></div>
+      ${saved.sections.length ? sectionsHtml(saved.sections) : `<p class="muted">${esc(saved.empty ?? 'За цей час новин немає.')}</p>`}
+      ${foot ? `<p class="digest-foot">${esc(foot)}</p>` : ''}</section>`;
+  }
+  put('#digest', `<div class="digest-bar">
+    <button type="button" class="btn digest-go" data-action="digest"${dg.busy ? ' disabled' : ''}>${SPARK}<span>${dg.busy === key ? 'Складаю…' : 'Зведення'}</span></button>
+    <div class="segmented" role="group" aria-label="Зведення за який час">${DIGEST_PERIODS.map(([id, label]) =>
+    `<button type="button" data-period="${id}" aria-pressed="${state.digestPeriod === id}">${label}</button>`).join('')}</div>
+  </div>${card}`);
+}
+
+async function makeDigest() {
+  if (dg.busy || !SERVER_URL) return;
+  const key = digestKey(), group = state.newsGroup, period = state.digestPeriod;
+  const now = Date.now();
+  const items = digestItems(visibleSources(), period, now);
+  dg.error = '';
+  dg.errorKey = '';
+  if (!items.length) {
+    digests[key] = { at: now, sig: '', sections: [], count: 0, empty: feed.busy ? 'Новини ще завантажуються, спробуй за хвилину.' : 'За цей час новин немає.' };
+    saveDigests();
+    renderNews(now);
+    return;
+  }
+  const sig = signature(items);
+  if (digests[key]?.sig === sig && now - digests[key].at < 3 * 3600_000) {
+    toast('Нових новин не було, зведення те саме');
+    renderNews(now);
+    return;
+  }
+  dg.busy = key;
+  renderNews(now);
+  try {
+    const res = await fetch(serverUrl('/digest'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        group, period, items: items.slice(0, 400).map((x) => {
+          const src = sourceById.get(x.src);
+          return { src: src?.name ?? '', group: src?.group ?? 'own', title: x.title, text: x.text, time: x.time };
+        }),
+      }),
+      signal: AbortSignal.timeout?.(90_000), // зазвичай 5–15 с, але безкоштовний ШІ буває перевантажений
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `сервер відповів ${res.status}`);
+    digests[key] = { at: Date.now(), sig, sections: data.sections ?? [], count: data.count ?? items.length };
+    saveDigests();
+  } catch (err) {
+    dg.error = err?.name === 'TimeoutError' ? 'ШІ не встиг відповісти. Спробуй ще раз.'
+      : err instanceof TypeError ? 'Немає звʼязку із сервером. Перевір інтернет і спробуй ще раз.' : String(err?.message ?? err);
+    dg.errorKey = key;
+  }
+  dg.busy = '';
+  if (state.view === 'news') renderNews(Date.now());
+}
+
+// ------------------------------------------------------------ новини: підсумок дня
+// О 21:00 сервер складає підсумок дня і надсилає push тим, хто його ввімкнув; тут він видно до наступного полудня.
+const RECAP_MIN = 21 * 60 + 2; // коли за київським часом уже варто питати сервер про сьогоднішній підсумок
+let recapAt = 0;
+
+async function loadRecap(force = false) {
+  if (!SERVER_URL) return;
+  const now = Date.now();
+  const due = force || !state.recap || (state.recap.date !== L.kyivDate(now) && L.kyivMinutes(now) >= RECAP_MIN);
+  if (!due || (!force && now - recapAt < 10 * 60_000)) return;
+  recapAt = now;
+  try {
+    const data = await (await request(serverUrl('/recap'))).json();
+    if (!data?.date || !Array.isArray(data.sections)) return;
+    state.recap = data;
+    store.set('gpv.recap', data);
+    if (state.view === 'news') renderNews(Date.now());
+  } catch (err) {
+    console.warn('Підсумок дня:', err);
+  }
+}
+
+function renderRecap(nowMs) {
+  const r = state.recap;
+  if (!SERVER_URL || !r?.sections?.length || nowMs - r.at > 15 * 3600_000 || state.recapHidden === r.date) {
+    put('#recap', '');
+    return;
+  }
+  put('#recap', `<details class="recap-card" data-id="recap"${openNews.has('recap') ? ' open' : ''}><summary>
+      <span class="recap-icon">${MOON}</span><span class="recap-name"><b>Підсумок дня</b><small>${esc(L.fmtDay(r.date))} · головне за день від ШІ</small></span>${CHEVRON}
+    </summary><div class="recap-body">${sectionsHtml(r.sections)}
+      <div class="recap-foot"><p>Склав ШІ з ${r.count} ${newsWord(r.count)} ${L.atTime(L.kyivHM(r.at))}. Може помилятися.</p>
+      <button type="button" class="btn small ghost" data-action="recap-hide">Сховати</button></div></div></details>`);
+}
+
+const visibleSources = () => {
+  const enabled = enabledSources();
+  return state.newsGroup === 'all' ? enabled : enabled.filter((s) => s.group === state.newsGroup);
+};
+
 function renderNews(nowMs) {
   for (const s of allSources()) sourceById.set(s.id, s);
   const groups = NEWS_GROUPS.filter(([id]) => id !== 'own' || state.ownChannels.length);
   if (!groups.some(([id]) => id === state.newsGroup)) state.newsGroup = 'all';
   put('#news-groups', groups.map(([id, label]) =>
     `<button type="button" data-group="${id}" aria-pressed="${state.newsGroup === id}">${label}</button>`).join(''));
+  renderRecap(nowMs);
+  renderDigest(nowMs);
 
-  const enabled = enabledSources();
-  const visible = state.newsGroup === 'all' ? enabled : enabled.filter((s) => s.group === state.newsGroup);
+  const visible = visibleSources();
   const items = feed.items(visible, nowMs);
   const failed = feed.failed(visible);
   const updated = feed.updatedAt(visible);
@@ -1036,6 +1262,7 @@ function renderLive() {
     renderFresh(now);
     renderDay(now);
     renderAll(now);
+    renderHistory(now);
   } else if (state.view === 'news') {
     renderNews(now);
   } else if (state.view === 'weather') {
@@ -1063,14 +1290,24 @@ function showView(view) {
   document.body.dataset.page = state.view; // не data-view: інакше рядок вище сховав би й саму сторінку
   render();
   syncThemeColor();
-  if (state.view === 'news') refreshNews();
+  if (state.view === 'news') {
+    refreshNews();
+    loadRecap();
+  }
   if (state.view === 'weather') maybeLoadWeather();
 }
 
-// #address (посилання «Знайдіть за адресою») відкриває пошук у «Налаштуваннях»
+// #address (посилання «Знайдіть за адресою») відкриває пошук у «Налаштуваннях»,
+// #recap (push «Підсумок дня») — розгорнутий підсумок на вкладці «Новини»
 function route() {
   const hash = location.hash.slice(1);
-  if (hash === 'address') {
+  if (hash === 'recap') {
+    history.replaceState(null, '', '#news');
+    openNews.add('recap');
+    state.recapHidden = '';
+    showView('news');
+    loadRecap(true);
+  } else if (hash === 'address') {
     history.replaceState(null, '', '#settings');
     showView('settings');
     if (addressOn) {
@@ -1224,6 +1461,7 @@ async function load({ manual = false } = {}) {
   checkScheduleChanges();
   renderLive();
   checkReminders(Date.now());
+  loadHistory();
   if (manual) toast(state.check === 'ok' ? 'Графік звірено з hoe.com.ua' : 'Не вдалося звірити графік');
 }
 
@@ -1231,7 +1469,10 @@ function tick() {
   const now = Date.now();
   if (now >= state.nextLoad) load();
   else renderLive();
-  if (state.view === 'news') refreshNews();
+  if (state.view === 'news') {
+    refreshNews();
+    loadRecap();
+  }
   checkReminders(now);
   maybeLoadWeather(now);
   if (now - upd.checkedAt > UPDATE_CHECK_MS) checkForUpdate();
@@ -1259,6 +1500,27 @@ document.addEventListener('click', async (e) => {
     state.newsLimit = NEWS_PAGE;
     store.set('gpv.newsGroup', state.newsGroup);
     renderNews(Date.now());
+  } else if (t.dataset.period) {
+    state.digestPeriod = t.dataset.period;
+    store.set('gpv.digestPeriod', state.digestPeriod);
+    renderNews(Date.now());
+  } else if (t.dataset.action === 'digest') {
+    makeDigest();
+  } else if (t.dataset.action === 'digest-close') {
+    delete digests[digestKey()];
+    saveDigests();
+    renderNews(Date.now());
+  } else if (t.dataset.action === 'recap-hide') {
+    state.recapHidden = state.recap?.date ?? '';
+    store.set('gpv.recapHidden', state.recapHidden);
+    renderNews(Date.now());
+  } else if (t.dataset.hist) {
+    state.historyAll = t.dataset.hist === 'all';
+    state.historyMore = false;
+    renderHistory(Date.now());
+  } else if (t.dataset.action === 'history-more') {
+    state.historyMore = true;
+    renderHistory(Date.now());
   } else if (t.dataset.lead) {
     state.leadMin = Number(t.dataset.lead);
     store.set('gpv.leadMin', state.leadMin);
@@ -1457,6 +1719,13 @@ matchMedia('(display-mode: standalone)').addEventListener('change', renderInstal
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch((err) => console.warn('Service worker не зареєстровано', err));
+  // Дотик до push, коли застосунок уже відкритий: sw.js просить перейти куди треба (напр. #recap — до підсумку дня)
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    const hash = e.data?.type === 'open' ? String(e.data.hash ?? '') : '';
+    if (!/^#[a-z]+$/.test(hash)) return;
+    if (location.hash === hash) route();
+    else location.hash = hash;
+  });
 }
 
 route();

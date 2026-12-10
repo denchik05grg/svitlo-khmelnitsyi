@@ -272,6 +272,65 @@ export function describeDay(day, subqueues) {
     .join('\n');
 }
 
+// ---------------------------------------------------------------- історія змін графіка
+
+const HISTORY_DAYS = 7;  // скільки днів памʼятати зміни
+const HISTORY_MAX = 80;
+const sameIntervals = (a, b) => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
+
+/**
+ * Що саме змінилося в графіку (для історії змін): [{date, kind, queues, text?}].
+ *   kind 'new' — графік на цю дату зʼявився вперше (або замість текстового повідомлення), 'changed' — змінився;
+ *   queues — {підчерга: {before, after}}: для 'changed' лише ті, що змінилися, для 'new' усі (before = null);
+ *   text — повідомлення сайту для дня без підчерг (напр. «відключень не прогнозується»).
+ * Минулі дні не порівнюються: сайт просто прибирає їх зі сторінки.
+ */
+export function scheduleDiff(oldData, newData, todayIso) {
+  if (!oldData?.days) return [];
+  const out = [];
+  for (const day of newData?.days ?? []) {
+    if (day.date < todayIso) continue;
+    const prev = getDay(oldData, day.date);
+    const had = Boolean(prev && Object.keys(prev.queues ?? {}).length);
+    if (!Object.keys(day.queues ?? {}).length) {
+      if (!prev || had || prev.text !== day.text) out.push({ date: day.date, kind: prev ? 'changed' : 'new', queues: {}, text: day.text });
+      continue;
+    }
+    const queues = {};
+    for (const sq of SUBQUEUES) {
+      if (!(sq in day.queues)) continue;
+      if (!had) queues[sq] = { before: null, after: day.queues[sq] };
+      else if (!sameIntervals(prev.queues[sq], day.queues[sq])) queues[sq] = { before: prev.queues[sq] ?? [], after: day.queues[sq] };
+    }
+    if (Object.keys(queues).length) out.push({ date: day.date, kind: had ? 'changed' : 'new', queues });
+  }
+  return out;
+}
+
+/** Додає нові записи історії ({at, date, kind, queues, text?}) на початок і забуває старіші за тиждень. */
+export function addHistory(log, entries, nowMs) {
+  return [...entries, ...(Array.isArray(log) ? log : [])]
+    .filter((e) => Number.isFinite(e?.at) && nowMs - e.at < HISTORY_DAYS * DAY)
+    .slice(0, HISTORY_MAX);
+}
+
+/** Записи, що стосуються обраних підчерг (у кожному лише ці підчерги). Без обраних підчерг — усі. */
+export function historyFor(log, subqueues) {
+  if (!subqueues.length) return log;
+  return log.flatMap((e) => {
+    if (!Object.keys(e.queues ?? {}).length) return [e]; // текстове повідомлення сайту стосується всіх
+    const queues = Object.fromEntries(subqueues.filter((sq) => e.queues[sq]).map((sq) => [sq, e.queues[sq]]));
+    return Object.keys(queues).length ? [{ ...e, queues }] : [];
+  });
+}
+
+/** «на 1 год більше без світла» / «на 30 хв менше без світла» / «стільки ж, але в інший час». */
+export function deltaText(before, after) {
+  const diff = totalMinutes(after ?? []) - totalMinutes(before ?? []);
+  if (!diff) return 'стільки ж, але в інший час';
+  return `на ${fmtDuration(Math.abs(diff))} ${diff > 0 ? 'більше' : 'менше'} без світла`;
+}
+
 /** Текст sw.js → { version, notes }: номер версії застосунку (CACHE = 'gpv-vN') і що нового (NOTES), або null. */
 export function parseRelease(text) {
   const version = Number(/\bCACHE\s*=\s*'gpv-v(\d+)'/.exec(text ?? '')?.[1]);

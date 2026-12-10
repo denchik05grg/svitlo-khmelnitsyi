@@ -3,7 +3,7 @@
 // і передає лише координати обраного населеного пункту.
 // Пошук місць: Open-Meteo Geocoding (міста й більші села, підказки під час набору) і OpenStreetMap Nominatim
 // (дрібні села). Правила Nominatim забороняють підказки на кожну літеру, тож його питаємо лише кнопкою.
-import * as L from './logic.js?v=10';
+import * as L from './logic.js?v=11';
 
 export const DEFAULT_PLACE = { id: 'om:706369', name: 'Хмельницький', region: 'Хмельницька обл.', lat: 49.41835, lon: 26.97936 };
 
