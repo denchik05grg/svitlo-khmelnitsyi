@@ -8,59 +8,8 @@ X-WR-TIMEZONE:Europe/Kyiv
 REFRESH-INTERVAL;VALUE=DURATION:PT1H
 X-PUBLISHED-TTL:PT1H
 BEGIN:VEVENT
-UID:1.2-20261222T0800@gpv-khmelnytskyi
-DTSTAMP:20261222T225528Z
-DTSTART:20261222T060000Z
-DTEND:20261222T090000Z
-SUMMARY:🔴 Без світла (підчерга 1.2)
-DESCRIPTION:Графік погодинних відключень\, під
- черга 1.2. Джерело: https://hoe.com.ua/page/pogodinni-vidkljuc
- hennja
-TRANSP:TRANSPARENT
-BEGIN:VALARM
-ACTION:DISPLAY
-DESCRIPTION:Через 30 хв відключення світла (під
- черга 1.2)
-TRIGGER:-PT30M
-END:VALARM
-END:VEVENT
-BEGIN:VEVENT
-UID:1.2-20261222T1400@gpv-khmelnytskyi
-DTSTAMP:20261222T225528Z
-DTSTART:20261222T120000Z
-DTEND:20261222T140000Z
-SUMMARY:🔴 Без світла (підчерга 1.2)
-DESCRIPTION:Графік погодинних відключень\, під
- черга 1.2. Джерело: https://hoe.com.ua/page/pogodinni-vidkljuc
- hennja
-TRANSP:TRANSPARENT
-BEGIN:VALARM
-ACTION:DISPLAY
-DESCRIPTION:Через 30 хв відключення світла (під
- черга 1.2)
-TRIGGER:-PT30M
-END:VALARM
-END:VEVENT
-BEGIN:VEVENT
-UID:1.2-20261222T1900@gpv-khmelnytskyi
-DTSTAMP:20261222T225528Z
-DTSTART:20261222T170000Z
-DTEND:20261222T200000Z
-SUMMARY:🔴 Без світла (підчерга 1.2)
-DESCRIPTION:Графік погодинних відключень\, під
- черга 1.2. Джерело: https://hoe.com.ua/page/pogodinni-vidkljuc
- hennja
-TRANSP:TRANSPARENT
-BEGIN:VALARM
-ACTION:DISPLAY
-DESCRIPTION:Через 30 хв відключення світла (під
- черга 1.2)
-TRIGGER:-PT30M
-END:VALARM
-END:VEVENT
-BEGIN:VEVENT
 UID:1.2-20261223T1500@gpv-khmelnytskyi
-DTSTAMP:20261222T225528Z
+DTSTAMP:20261223T101524Z
 DTSTART:20261223T130000Z
 DTEND:20261223T160000Z
 SUMMARY:🔴 Без світла (підчерга 1.2)
