@@ -7,4 +7,21 @@ X-WR-CALNAME:Відключення світла · підчерга 6.1
 X-WR-TIMEZONE:Europe/Kyiv
 REFRESH-INTERVAL;VALUE=DURATION:PT1H
 X-PUBLISHED-TTL:PT1H
+BEGIN:VEVENT
+UID:6.1-20261224T1700@gpv-khmelnytskyi
+DTSTAMP:20261223T220448Z
+DTSTART:20261224T150000Z
+DTEND:20261224T180000Z
+SUMMARY:🔴 Без світла (підчерга 6.1)
+DESCRIPTION:Графік погодинних відключень\, під
+ черга 6.1. Джерело: https://hoe.com.ua/page/pogodinni-vidkljuc
+ hennja
+TRANSP:TRANSPARENT
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:Через 30 хв відключення світла (під
+ черга 6.1)
+TRIGGER:-PT30M
+END:VALARM
+END:VEVENT
 END:VCALENDAR
