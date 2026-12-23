@@ -15,9 +15,9 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preload" href="fonts/onest-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="vendor/leaflet-1.9.4/leaflet.css">
-  <link rel="stylesheet" href="style.css?v=13">
-  <link rel="stylesheet" href="transport.css?v=13">
-  <script type="module" src="app.js?v=13"></script>
+  <link rel="stylesheet" href="style.css?v=14">
+  <link rel="stylesheet" href="transport.css?v=14">
+  <script type="module" src="app.js?v=14"></script>
 </head>
 <body>
   <header class="appbar">
@@ -129,29 +129,43 @@
       </div>
       <div class="tr-layout">
         <div class="tr-main">
-          <select id="tr-direction" aria-label="Маршрут і напрямок">
-            <option value="">Усі маршрути</option>
-          </select>
-          <p class="muted small" id="tr-path" role="status"></p>
+          <div class="tr-picker">
+            <select id="tr-direction" aria-label="Маршрут і напрямок">
+              <option value="">Усі маршрути</option>
+            </select>
+            <button type="button" id="tr-swap" title="Зворотний напрямок" aria-label="Зворотний напрямок" hidden>⇄</button>
+          </div>
           <div class="tr-map-wrap">
             <div id="tr-map" aria-label="Карта міського транспорту"></div>
             <button type="button" class="tr-reset" id="tr-reset" hidden></button>
+            <div id="tr-arrivals" hidden>
+              <button type="button" id="tr-dismiss" aria-label="Закрити табло">×</button>
+              <div id="tr-times"></div>
+            </div>
           </div>
           <div class="tr-legend">
             <span><i></i>Автобус</span><span><i></i>Тролейбус</span>
             <span class="tr-key"><i></i>Група</span>
+            <p class="muted small" id="tr-path" role="status"></p>
             <button type="button" id="tr-center">Усе місто</button>
           </div>
           <p class="tr-status" id="tr-status" role="status">Отримую GPS-дані…</p>
           <p class="warn small" id="tr-map-error" role="status"></p>
-          <p class="muted small tr-source">Натисніть зупинку, щоб побачити час за
-            <a href="https://khm.rozklad.in.ua/" target="_blank" rel="noopener">розкладом</a>.
+          <p class="muted small tr-source">Натисніть зупинку, щоб побачити час за розкладом.
             GPS частини машин —
             <a href="https://city.dozor.tech/ua/khmelnyckyi/city" target="_blank" rel="noopener">DozoR</a> /
             <a href="https://mycity.khm.gov.ua/OpenData/GetDataFromDozor" target="_blank" rel="noopener">My City</a>.
             <a href="https://data.gov.ua/dataset/afd15354-1255-4117-a0a3-0dc0a3f14dd7/resource/a99ec2f3-a2cc-45b3-bc69-dfc87c7eccde" target="_blank" rel="noopener">Зупинки міста</a> ·
+            <a href="https://khmtrans.pp.ua/" target="_blank" rel="noopener">Транспорт Хмельницького</a> ·
             <a href="https://www.eway.in.ua/ua/cities/khmelnytskyi/routes" target="_blank" rel="noopener">EasyWay ↗</a></p>
         </div>
+        <section class="card tr-itinerary" id="tr-itinerary" aria-labelledby="tr-itinerary-title" hidden>
+          <div class="tr-itinerary-head">
+            <h2 id="tr-itinerary-title">Зупинки</h2>
+            <button type="button" id="tr-fit">Весь маршрут</button>
+          </div>
+          <ol id="tr-sequence"></ol>
+        </section>
         <div class="card tr-panel">
           <div class="tr-options">
             <div class="segmented wide" role="group" aria-label="Що показати">

@@ -26,7 +26,9 @@ if (location.hostname === '127.0.0.1') {
       updated:'2026-12-23', directions:[{id:1,type:'bus',route:'15',name:'Площа - Парк',
         stops:[{name:'Площа',id:2,minutes:0},{name:'Парк',id:3,minutes:4}],weekdays:[525],weekends:[]}]
     });
-    if (u.pathname.endsWith('/transit-shapes.json')) return Response.json({directions:{}});
+    if (u.pathname.endsWith('/transit-shapes.json')) return Response.json({directions:{
+      1:{type:'bus',route:'15',lines:[[[49.42,27],[49.423,26.999],[49.43,27]]]}
+    }});
     if (u.origin === location.origin) return native(url, init);
     requests.push(u.pathname);
     if (u.pathname === '/history') return Response.json({entries:[]});
@@ -94,7 +96,12 @@ def check(browser, base):
     page.locator("#tr-reset").wait_for()
     page.locator("#tr-favs").click()
     page.locator("#tr-direction").select_option("1")
-    page.wait_for_function("document.querySelector('#tr-path').innerText.includes('Пунктир')")
+    page.locator("#tr-fit").wait_for()
+    assert page.locator("#tr-sequence li").count() == 2
+    page.locator("#tr-sequence button").first.click()
+    assert page.locator(".tr-board > b").inner_text() == "Площа"
+    assert page.locator("a[href*='khm.rozklad.in.ua']").count() == 0
+    page.locator("#tr-fit").click()
     page.locator("[data-tr-view=stops]").click()
     page.locator("#tr-search").fill("площ")
     page.locator(".tr-open").click()
@@ -103,7 +110,7 @@ def check(browser, base):
     page.locator(".tr-arrival button.tr-badge").click()
     assert page.locator("#tr-direction").input_value() == "1"
     page.locator(".tr-board").wait_for(state="detached")
-    assert "Пунктир" in page.locator("#tr-path").inner_text()
+    assert "OpenStreetMap" in page.locator("#tr-path").inner_text()
     assert not errors, errors
     print("ok  Карта, фільтр обраного, вибір маршруту та зупинки")
     context.close()

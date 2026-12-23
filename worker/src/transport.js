@@ -1,6 +1,6 @@
 // На міській карті DozoR є посилання «Дані». My City публікує резервну таблицю.
 // Зупинки — окремий набір громади, без привʼязки до маршрутів і прогнозу прибуття.
-import { kyivTime } from '../../docs/logic.js?v=13';
+import { kyivTime } from '../../docs/logic.js?v=14';
 
 const DOZOR_URL = 'https://city.dozor.tech/khmelnyckyi/devices.json';
 const MYCITY_URL = 'https://mycity.khm.gov.ua/OpenData/GetDataFromDozor';

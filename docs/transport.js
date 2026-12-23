@@ -1,6 +1,6 @@
 // Карта завантажується лише під час першого відкриття вкладки.
-import { kyivHM } from './logic.js?v=13';
-import { arrivals, linkStops, stopName } from './arrivals.js?v=13';
+import { kyivHM } from './logic.js?v=14';
+import { arrivals, linkStops, stopName } from './arrivals.js?v=14';
 
 const CITY = [49.422, 26.987];
 const MIN = 60_000;
@@ -50,7 +50,8 @@ export function createTransport({ server, store, esc, toast }) {
   const search = $('#tr-search'), list = $('#tr-list'), reset = $('#tr-reset');
   const select = $('#tr-direction'), pathNote = $('#tr-path');
   let directions = [], shapes = {}, timetable, updated = '', source = '';
-  let direction, line, boardPopup, openStop, boardMinute, scheduleFailed = false;
+  const panel = $('#tr-arrivals'), itinerary = $('#tr-itinerary'), sequence = $('#tr-sequence'), swap = $('#tr-swap');
+  let direction, line, openStop, boardMinute, scheduleFailed = false, routeStops = [], extraStops = [];
   const saved = store.get('gpv.transport.favorites', []);
   const favorites = new Set(Array.isArray(saved) ? saved : []);
   const base = document.querySelector('meta[name="transport-api"]')?.content ?? server.replace(/\/$/, '');
@@ -67,6 +68,7 @@ export function createTransport({ server, store, esc, toast }) {
     leaflet = window.L;
     map = leaflet.map('tr-map', {
       minZoom: 10, maxZoom: 18, zoomControl: false, scrollWheelZoom: false, preferCanvas: true,
+      inertia: false, zoomSnap: .5, zoomDelta: 1, markerZoomAnimation: false,
       maxBounds: [[49.1, 26.45], [49.75, 27.6]],
     }).setView(CITY, 12);
     leaflet.control.zoom({ position: 'topright', zoomInTitle: 'Наблизити', zoomOutTitle: 'Віддалити' }).addTo(map);
@@ -84,13 +86,14 @@ export function createTransport({ server, store, esc, toast }) {
     stations = leaflet.layerGroup().addTo(map);
     pins = leaflet.layerGroup().addTo(map);
     map.on('zoomend', render);
-    new ResizeObserver(() => { if (awake()) map.invalidateSize(); }).observe($('#tr-map'));
+    map.on('click popupopen', closeBoard);
+    new ResizeObserver(() => { if (awake()) map.invalidateSize({ pan: false }); }).observe($('#tr-map'));
   }
 
   function drawStops() {
     if (!stations || !awake()) return;
-    const items = direction ? stops.filter(s => timetable?.board(s)?.directions.has(direction))
-      : mode === 'stops' ? searchRows : map.getZoom() >= 14 ? stops : [];
+    const items = direction ? routeStops.filter(Boolean)
+      : mode === 'stops' ? searchRows : map.getZoom() >= 14 ? stops.concat(extraStops) : [];
     const key = `${map.getZoom()}:${items.map(stopKey).join('|')}`;
     if (key === lastStops) return;
     lastStops = key;
@@ -145,14 +148,14 @@ export function createTransport({ server, store, esc, toast }) {
         : vehicles.length ? 'Свіжих GPS-позицій немає.' : loading ? 'Отримую GPS-дані…' : 'Місто не передало GPS-позицій.';
     const query = search.value.trim().toLocaleLowerCase('uk');
     const routes = routesOf(live, directions);
-    if (boardPopup?.isOpen() && boardMinute !== Math.floor(now / MIN)) updateBoard();
+    if (openStop && boardMinute !== Math.floor(now / MIN)) updateBoard();
     if (!selected && direction) clearPath();
     if (latest && source) status.textContent += source === 'dozor' ? ' · DozoR' : ' · My City';
     const isStop = mode === 'stops';
     const target = routes.find((r) => r.id === selected);
     reset.hidden = !selected;
     reset.textContent = selected ? `${target ? label(target) : 'Маршрут без GPS'}  ×` : '';
-    const rows = isStop ? stops.map((s) => ({ ...s, id: stopKey(s), distance: user?.distanceTo(point(s)) })) : routes;
+    const rows = isStop ? stops.concat(extraStops).map((s) => ({ ...s, id: stopKey(s), distance: user?.distanceTo(point(s)) })) : routes;
     if (isStop) rows.sort((a, b) => (a.distance - b.distance) || compare.compare(a.name, b.name));
     searchRows = rows.filter((r) => (!onlyFavs || favorites.has(r.id))
       && `${r.route || ''} ${r.name}`.toLocaleLowerCase('uk').includes(query));
@@ -224,15 +227,15 @@ export function createTransport({ server, store, esc, toast }) {
   }
 
   function indexStops() {
-    timetable = linkStops(directions, stops);
-    if (boardPopup?.isOpen()) updateBoard();
-    if (direction) drawPath(true);
+    timetable = linkStops(directions, stops.concat(extraStops));
+    if (openStop) updateBoard();
+    if (direction) showItinerary();
   }
 
   async function loadSchedule(signal) {
     if (directions.length) return;
     const read = async file => {
-      const res = await fetch(`./data/transit-${file}.json?v=13`, { signal });
+      const res = await fetch(`./data/transit-${file}.json?v=14`, { signal });
       if (!res.ok) throw new Error(String(res.status));
       return res.json();
     };
@@ -240,6 +243,7 @@ export function createTransport({ server, store, esc, toast }) {
       const [schedule, geometry] = await Promise.all([read('schedules'), read('shapes').catch(() => null)]);
       if (signal.aborted || !schedule.directions?.length) throw new Error();
       shapes = geometry?.directions ?? {};
+      extraStops = geometry?.extraStops?.filter(onMap) ?? [];
       directions = schedule.directions;
       updated = schedule.updated.slice(0, 10).split('-').reverse().join('.');
       scheduleFailed = false;
@@ -250,7 +254,7 @@ export function createTransport({ server, store, esc, toast }) {
       if (!awake()) return;
       scheduleFailed = true;
       pathNote.textContent = 'Не вдалося завантажити розклад. Спробуйте оновити.';
-      if (boardPopup?.isOpen()) updateBoard();
+      if (openStop) updateBoard();
     }
   }
 
@@ -258,68 +262,139 @@ export function createTransport({ server, store, esc, toast }) {
     const now = Date.now(), board = timetable?.board(openStop);
     boardMinute = Math.floor(now / MIN);
     const rows = arrivals(board?.services ?? [], now);
+    if (direction) rows.sort((a, b) => Number(b.direction === direction) - Number(a.direction === direction));
     const hint = scheduleFailed ? 'Розклад недоступний.' : !directions.length ? 'Отримую розклад…'
       : !board ? 'Для цієї зупинки немає підтвердженого розкладу.'
         : !rows.length ? 'Рейсів на сьогодні й завтра немає.'
           : `За розкладом · ${updated}${board.platforms.length > 1 ? '<br>Усі платформи поруч' : ''}`;
-    const html = rows.map(({ direction: d, stop, wait, at, tomorrow }) => {
+    const html = rows.map(({ direction: d, wait, at, tomorrow }) => {
       const duration = wait < 60 ? `${wait} хв` : `${Math.floor(wait / 60)} год ${wait % 60} хв`;
       const time = tomorrow ? 'Завтра' : wait === 0 ? 'Зараз' : duration;
       const destination = esc(stopName(d.stops, d.stops.length - 1));
       return `<div class="tr-arrival"><button type="button" class="tr-badge tr-${d.type}" data-direction="${Number(d.id)}"
           aria-label="Показати на карті · ${esc(label(d))} → ${destination}">${esc(d.route)}</button>
-        <span><a target="_blank" rel="noopener" href="https://khm.rozklad.in.ua/home/schedule/${Number(d.id)}/${Number(stop.id)}">${destination}</a>
+        <span>${destination}
         <small>${typeName[d.type]} · ${kyivHM(at)}</small></span><strong>${time}</strong></div>`;
     }).join('');
-    const oldScroll = boardPopup.getElement()?.querySelector('.leaflet-popup-content')?.scrollTop || 0;
-    boardPopup.setContent(`<div class="tr-board"><b>${esc(openStop.name)}</b><small>${hint}</small>${html}</div>`);
-    const content = boardPopup.getElement()?.querySelector('.leaflet-popup-content');
-    if (content) content.scrollTop = oldScroll;
+    const oldScroll = panel.querySelector('.tr-departures')?.scrollTop || 0;
+    $('#tr-times').innerHTML = `<div class="tr-board"><b>${esc(openStop.name)}</b><small>${hint}</small><div class="tr-departures">${html}</div></div>`;
+    panel.querySelector('.tr-departures').scrollTop = oldScroll;
+  }
+
+  function closeBoard() {
+    openStop = null;
+    panel.hidden = true;
+    $('#tr-times').replaceChildren();
+    sequence.querySelector('[aria-current]')?.removeAttribute('aria-current');
   }
 
   function showBoard(stop) {
+    map.closePopup();
+    closeBoard();
     openStop = stop;
-    boardPopup = leaflet.popup({ maxHeight: Math.min(map.getSize().y - 95, 300), offset: [0, -5] }).setLatLng(point(stop));
+    panel.classList.toggle('tr-top', map.latLngToContainerPoint(point(stop)).y > map.getSize().y / 2);
+    panel.hidden = false;
     updateBoard();
-    boardPopup.openOn(map);
-    boardPopup.getElement().addEventListener('click', event => {
-      const button = event.target.closest('button[data-direction]');
-      if (button) chooseById(button.dataset.direction);
-    });
+    const i = routeStops.indexOf(stop);
+    if (i >= 0) sequence.children[i].firstElementChild.setAttribute('aria-current', 'stop');
   }
+  $('#tr-dismiss').onclick = closeBoard;
+  panel.onclick = event => {
+    const button = event.target.closest('button[data-direction]');
+    if (button) chooseById(button.dataset.direction);
+  };
+  $('#tr-map').addEventListener('keydown', e => { if (e.key === 'Escape') closeBoard(); });
 
   function clearPath() {
+    closeBoard();
+    itinerary.hidden = swap.hidden = true;
+    routeStops = [];
+    sequence.replaceChildren();
     line?.remove();
     direction = line = null;
     select.value = '';
     if (!scheduleFailed) pathNote.textContent = '';
   }
 
-  function drawPath(fit) {
+  function showItinerary() {
+    const groups = timetable.stations.get(direction.id) ?? [];
+    const locations = shapes[direction.id]?.locations;
+    routeStops = direction.stops.map((_, i) => {
+      const group = groups[i];
+      if (!group) return null;
+      const pin = locations?.[i];
+      return pin ? group.reduce((a, b) => map.distance(pin, point(a)) < map.distance(pin, point(b)) ? a : b) : group[0];
+    });
+    itinerary.hidden = false;
+    $('#tr-itinerary-title').textContent = `Зупинки · ${routeStops.length}`;
+    const html = direction.stops.map((stop, i) => {
+      const title = esc(stopName(direction.stops, i));
+      const detail = !routeStops[i] ? 'Без точки' : i === 0 ? 'Старт'
+        : Number.isInteger(stop.minutes) ? `+${stop.minutes} хв` : '';
+      return `<li><button type="button" data-index="${i}" ${routeStops[i] ? '' : 'disabled'}>
+        <b>${i + 1}</b>${title}<small>${detail}</small></button></li>`;
+    }).join('');
+    const scroll = sequence.scrollTop;
+    sequence.innerHTML = html;
+    sequence.scrollTop = scroll;
+    const reverse = directions.find(d => d.id !== direction.id && routeKey(d) === selected);
+    swap.hidden = !reverse;
+    swap.onclick = () => choose(reverse);
+  }
+
+  function revealMap() {
+    const box = $('#tr-map').getBoundingClientRect();
+    if (box.top < 58 || box.bottom > window.innerHeight - 65) {
+      $('#tr-map').scrollIntoView({ block: 'center', behavior: 'instant' });
+    }
+  }
+
+  function focusStop(stop) {
+    const zoom = Math.max(map.getZoom(), 15);
+    const pos = map.project(point(stop), zoom);
+    pos.y += map.getSize().y * .25;
+    map.setView(map.unproject(pos, zoom), zoom, { animate: false });
+    showBoard(stop);
+    revealMap();
+  }
+  sequence.onclick = event => {
+    const stop = routeStops[event.target.closest('button')?.dataset.index];
+    if (stop) focusStop(stop);
+  };
+  function fitPath() {
+    closeBoard();
+    if (line) map.fitBounds(line.getBounds(), { padding: [30, 40], maxZoom: 15, animate: false });
+  }
+  $('#tr-fit').onclick = () => { fitPath(); revealMap(); };
+
+  function drawPath() {
     line?.remove();
+    line = null;
     const shape = shapes[direction.id];
-    const exact = shape?.route === direction.route && direction.type === 'trolleybus';
-    const points = exact ? shape.lines : timetable.paths.get(direction.id);
-    if (!points || points.length < 2) {
-      pathNote.textContent = 'Недостатньо координат для схеми маршруту.';
+    const points = shape?.route === direction.route && (shape.type ?? 'trolleybus') === direction.type && shape.lines;
+    $('#tr-fit').hidden = !points?.length;
+    if (!points?.length) {
+      pathNote.textContent = 'Шлях недоступний. Зупинки є у списку.';
       return;
     }
     line = leaflet.polyline(points, {
-      color: '#3056d3', weight: 5, opacity: .88, interactive: false, dashArray: exact ? null : '8 8',
+      color: '#3056d3', weight: 5, opacity: .9, interactive: false,
     }).addTo(map).bringToBack();
-    if (fit) map.fitBounds(line.getBounds(), { padding: [34, 42], maxZoom: 15 });
-    pathNote.textContent = (exact ? 'Шлях за OpenStreetMap.' : 'Пунктир — схема між відомими зупинками.')
-      + ' GPS показує обидва напрямки.';
+    fitPath();
+    pathNote.textContent = shape.relation ? 'Маршрут OpenStreetMap' : 'Орієнтовний шлях · OpenStreetMap';
   }
 
   function choose(d) {
-    if (!map) { select.value = ''; return; }
+    if (!map || !d) { select.value = ''; return; }
+    closeBoard();
     if (mode === 'stops') switchMode('routes');
     map.closePopup();
     direction = d;
     selected = routeKey(d);
     select.value = String(d.id);
-    drawPath(true);
+    showItinerary();
+    sequence.scrollTop = 0;
+    drawPath();
     render();
   }
   function chooseById(id) {
@@ -332,12 +407,14 @@ export function createTransport({ server, store, esc, toast }) {
   select.onchange = () => chooseById(select.value);
 
   function center() {
+    closeBoard();
     selected = '';
     map?.closePopup().setView(CITY, 12);
     render();
   }
 
   function switchMode(next) {
+    closeBoard();
     mode = next;
     selected = '';
     limit = PAGE;
@@ -379,14 +456,14 @@ export function createTransport({ server, store, esc, toast }) {
     if (!map) { toast('Карта ще не готова'); return; }
     map.closePopup();
     if (mode === 'stops') {
-      map.setView(point(r), 16, { animate: false });
-      showBoard(r);
+      focusStop(r);
+      return;
     } else {
       selected = r.id === selected ? '' : r.id;
       const match = directions.find(d => routeKey(d) === selected);
       if (match) {
         choose(match);
-        select.scrollIntoView({ block: 'nearest' });
+        revealMap();
         return;
       }
       clearPath();
@@ -394,7 +471,7 @@ export function createTransport({ server, store, esc, toast }) {
       if (points.length) map.fitBounds(points, { padding: [36, 44], maxZoom: 15 });
       render();
     }
-    $('#tr-map').scrollIntoView({ block: 'nearest' });
+    revealMap();
   };
 
   $('#tr-near').onclick = () => {
@@ -431,7 +508,7 @@ export function createTransport({ server, store, esc, toast }) {
     ready ??= initMap().catch(() => { ready = null; message('Карта недоступна. Спробуйте відкрити вкладку знову.'); });
     ready.then(() => {
       if (!awake() || !map) return;
-      map.invalidateSize();
+      map.invalidateSize({ pan: false });
       if (!map.hasLayer(tiles)) tiles.addTo(map);
       render();
     });

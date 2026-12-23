@@ -1,6 +1,6 @@
 // Один Durable Object для всіх пристроїв. Читання, перевірка ліміту й запис
 // відбуваються послідовно навіть для запитів із різних дата-центрів.
-import * as L from '../../docs/logic.js?v=13';
+import * as L from '../../docs/logic.js?v=14';
 
 const MAX_SUBS = 50;
 const MIN = 60_000;

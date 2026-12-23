@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { groupPins, recentVehicles, routesOf } from '../docs/transport.js';
 import { arrivals, linkStops } from '../docs/arrivals.js';
 
@@ -48,3 +49,25 @@ assert.deepEqual(linked.paths.get(120), expected);
 assert.deepEqual(linked.paths.get(121), expected.reverse());
 assert.equal(linked.board(district[3]), undefined);
 console.log('ok  №27 в обох напрямках проходить через Ліцей №13 на Озерній');
+
+const data = name => JSON.parse(readFileSync(new URL(`../docs/data/transit-${name}.json`, import.meta.url)));
+const { directions } = data('schedules'), shapes = data('shapes');
+const index = linkStops(directions, data('stops').stops.concat(shapes.extraStops));
+for (const d of directions) {
+  const shape = shapes.directions[d.id];
+  assert.equal(shape.route, d.route);
+  assert.equal(shape.type ?? 'trolleybus', d.type);
+  assert.ok(shape.lines.length && shape.lines.every(line => line.length >= 2));
+  if (shape.relation) continue;
+  const points = shape.lines[0];
+  const groups = index.stations.get(d.id);
+  for (const [i, p] of points.entries()) {
+    if (!i) continue;
+    const q = points[i - 1];
+    assert.ok(Math.hypot((p[0] - q[0]) * 111200, (p[1] - q[1]) * 72300) < 26, `Розрив на напрямку ${d.id}`);
+  }
+  for (const [i, [lat, lon]] of Object.entries(shape.locations)) {
+    assert.ok(groups[i]?.some(p => Math.abs(p.lat - lat) < .00001 && Math.abs(p.lon - lon) < .00001));
+  }
+}
+console.log('ok  Для всіх напрямків є лінії, розраховані шляхи без прямих стрибків між зупинками');

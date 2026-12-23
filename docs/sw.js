@@ -1,8 +1,8 @@
 // Service worker: робота офлайн (останній завантажений графік), push-сповіщення від сервера і показ сповіщень на Android.
 // Версія застосунку: міняйте разом із ?v=N у index.html та імпортах (тест tests/test_release.mjs звіряє).
 // NOTES — коротко, що нового. Відкритий застосунок покаже це в підказці «Вийшла нова версія».
-const CACHE = 'gpv-v13';
-const NOTES = 'Час прибуття за розкладом на зупинках і вибір напрямку на карті.';
+const CACHE = 'gpv-v14';
+const NOTES = 'Транспорт їде вулицями на карті. Додано список зупинок і кнопку зміни напрямку.';
 const SHELL = [
   './', './index.html', './style.css', './app.js', './logic.js', './parser.js', './config.js', './news.js', './push.js',
   './sources.js', './translate.js', './weather.js', './manifest.webmanifest',

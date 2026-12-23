@@ -1,12 +1,12 @@
-import { LIVE_RELAY, SERVER_URL, TELEGRAM_BOT } from './config.js?v=13';
-import * as L from './logic.js?v=13';
-import { NewsFeed, NEWS_HOURS } from './news.js?v=13';
-import { parseSchedule } from './parser.js?v=13';
-import * as Push from './push.js?v=13';
-import { NEWS_GROUPS, SOURCES, telegramName } from './sources.js?v=13';
-import { LANG_NAMES, Translator } from './translate.js?v=13';
-import * as W from './weather.js?v=13';
-import { createTransport } from './transport.js?v=13';
+import { LIVE_RELAY, SERVER_URL, TELEGRAM_BOT } from './config.js?v=14';
+import * as L from './logic.js?v=14';
+import { NewsFeed, NEWS_HOURS } from './news.js?v=14';
+import { parseSchedule } from './parser.js?v=14';
+import * as Push from './push.js?v=14';
+import { NEWS_GROUPS, SOURCES, telegramName } from './sources.js?v=14';
+import { LANG_NAMES, Translator } from './translate.js?v=14';
+import * as W from './weather.js?v=14';
+import { createTransport } from './transport.js?v=14';
 
 const SOURCE_URL = 'https://hoe.com.ua/page/pogodinni-vidkljuchennja';
 const SAVED_URL = 'data/schedule.json';
