@@ -10,6 +10,7 @@
   "background_color": "#0a0c12",
   "theme_color": "#0a0c12",
   "shortcuts": [
+    { "name": "Транспорт", "url": "./#transport" },
     { "name": "Новини", "url": "./#news" },
     { "name": "Налаштування", "url": "./#settings" }
   ],

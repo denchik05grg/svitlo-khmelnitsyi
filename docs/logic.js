@@ -143,12 +143,7 @@ export const getDay = (data, isoDate) => data?.days?.find((d) => d.date === isoD
 
 export const totalMinutes = (intervals) => intervals.reduce((sum, [s, e]) => sum + (e - s), 0);
 
-/** Усі відключення підчерги як [початок, кінець] у мс; сусідні (через північ) зливаються. */
-export function mergedOutages(data, sq) {
-  const items = [];
-  for (const day of data?.days ?? []) {
-    for (const [s, e] of day.queues?.[sq] ?? []) items.push([kyivTime(day.date, s), kyivTime(day.date, e)]);
-  }
+function mergeRanges(items) {
   items.sort((a, b) => a[0] - b[0]);
   const merged = [];
   for (const [s, e] of items) {
@@ -159,21 +154,39 @@ export function mergedOutages(data, sq) {
   return merged;
 }
 
+/** Відрізки доби за київським часом. Навіть без графіка на цю дату може бути відомий кінець нічного відключення. */
+export function dayIntervals(data, isoDate, sq, { clipEnd = true } = {}) {
+  const current = getDay(data, isoDate)?.queues?.[sq];
+  const previous = getDay(data, addDays(isoDate, -1))?.queues?.[sq] ?? [];
+  const ranges = previous.filter(([, e]) => e > 1440).map(([, e]) => [0, e - 1440]);
+  for (const [s, e] of current ?? []) ranges.push([s, clipEnd ? Math.min(1440, e) : e]);
+  return { known: Array.isArray(current), intervals: mergeRanges(ranges) };
+}
+
+/** Усі відключення підчерги як [початок, кінець] у мс; сусідні (через північ) зливаються. */
+export function mergedOutages(data, sq) {
+  const items = [];
+  for (const day of data?.days ?? []) {
+    for (const [s, e] of day.queues?.[sq] ?? []) items.push([kyivTime(day.date, s), kyivTime(day.date, e)]);
+  }
+  return mergeRanges(items);
+}
+
 /**
  * Стан підчерги зараз:
  *   {kind:'off', until}         — світла немає до until
  *   {kind:'on', next, nextEnd}  — світло є, наступне відключення next (або null)
  *   {kind:'text', text}         — на сьогодні є лише текстове повідомлення без підчерг
- *   {kind:'unknown'}            — графіка на сьогодні немає
+ *   {kind:'unknown'}            — графіка на сьогодні або даних про цю підчергу немає
  */
 export function statusAt(data, sq, nowMs) {
   const today = getDay(data, kyivDate(nowMs));
-  if (!today) return { kind: 'unknown' };
-  if (!Object.keys(today.queues ?? {}).length) return { kind: 'text', text: today.text };
   for (const [s, e] of mergedOutages(data, sq)) {
     if (s <= nowMs && nowMs < e) return { kind: 'off', until: e };
-    if (s > nowMs) return { kind: 'on', next: s, nextEnd: e };
+    if (s > nowMs && Array.isArray(today?.queues?.[sq])) return { kind: 'on', next: s, nextEnd: e };
   }
+  if (today?.text && !Object.keys(today.queues ?? {}).length) return { kind: 'text', text: today.text };
+  if (!Array.isArray(today?.queues?.[sq])) return { kind: 'unknown' };
   return { kind: 'on', next: null };
 }
 
@@ -265,23 +278,29 @@ export function scheduleChanges(prev, data, subqueues, todayIso) {
 }
 
 /** Короткий опис графіка підчерг на день для тексту сповіщення. */
-export function describeDay(day, subqueues) {
-  if (!Object.keys(day.queues ?? {}).length) return day.text;
-  return subqueues
-    .map((sq) => `${sq}: ${(day.queues[sq] ?? []).map(fmtInterval).join(', ') || 'без відключень'}`)
-    .join('\n');
+export function describeDay(day, subqueues, data = { days: [day] }) {
+  const text = !Object.keys(day.queues ?? {}).length && day.text;
+  const lines = text ? [text] : [];
+  for (const sq of subqueues) {
+    const { known, intervals } = dayIntervals(data, day.date, sq, { clipEnd: false });
+    const times = intervals.map(fmtInterval).join(', ');
+    if (known) lines.push(`${sq}: ${times || 'без відключень'}`);
+    else if (times) lines.push(`${sq}: ${times} за графіком попереднього дня, далі немає даних`);
+    else if (!text) lines.push(`${sq}: немає даних`);
+  }
+  return lines.join('\n');
 }
 
 // ---------------------------------------------------------------- історія змін графіка
 
 const HISTORY_DAYS = 7;  // скільки днів памʼятати зміни
 const HISTORY_MAX = 80;
-const sameIntervals = (a, b) => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
 
 /**
  * Що саме змінилося в графіку (для історії змін): [{date, kind, queues, text?}].
  *   kind 'new' — графік на цю дату зʼявився вперше (або замість текстового повідомлення), 'changed' — змінився;
- *   queues — {підчерга: {before, after}}: для 'changed' лише ті, що змінилися, для 'new' усі (before = null);
+ *   queues — {підчерга: {before, after, missing?}}: before = null, коли раніше даних не було;
+ *   missing позначає зниклу підчергу. Для старих версій застосунку after завжди масив.
  *   text — повідомлення сайту для дня без підчерг (напр. «відключень не прогнозується»).
  * Минулі дні не порівнюються: сайт просто прибирає їх зі сторінки.
  */
@@ -298,9 +317,10 @@ export function scheduleDiff(oldData, newData, todayIso) {
     }
     const queues = {};
     for (const sq of SUBQUEUES) {
-      if (!(sq in day.queues)) continue;
-      if (!had) queues[sq] = { before: null, after: day.queues[sq] };
-      else if (!sameIntervals(prev.queues[sq], day.queues[sq])) queues[sq] = { before: prev.queues[sq] ?? [], after: day.queues[sq] };
+      const before = prev?.queues?.[sq] ?? null;
+      const after = day.queues[sq] ?? null;
+      if (JSON.stringify(before) === JSON.stringify(after)) continue;
+      queues[sq] = after === null ? { before, after: [], missing: true } : { before, after };
     }
     if (Object.keys(queues).length) out.push({ date: day.date, kind: had ? 'changed' : 'new', queues });
   }

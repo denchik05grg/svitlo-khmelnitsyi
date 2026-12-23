@@ -1,7 +1,7 @@
 // Push-сповіщення через власний сервер (папка worker/, Cloudflare Workers).
 // Сервер сам стежить за графіком і надсилає попередження, тож вони приходять, навіть коли застосунок закрито
 // (на iPhone — коли застосунок додано на початковий екран).
-import { SERVER_URL, VAPID_PUBLIC_KEY } from './config.js?v=11';
+import { SERVER_URL, VAPID_PUBLIC_KEY } from './config.js?v=13';
 
 export const pushConfigured = Boolean(SERVER_URL && VAPID_PUBLIC_KEY);
 export const pushSupported = () => pushConfigured && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
@@ -53,6 +53,7 @@ export const sendTest = (sub) => post('/test', { endpoint: sub.endpoint });
 
 export async function unsubscribe(sub) {
   if (!sub) return;
-  await post('/unsubscribe', { endpoint: sub.endpoint }).catch(() => {});
-  await sub.unsubscribe();
+  // Вимикаємо підписку в браузері навіть коли сервер зараз недоступний.
+  const [device] = await Promise.allSettled([sub.unsubscribe(), post('/unsubscribe', { endpoint: sub.endpoint })]);
+  if (device.status === 'rejected') throw device.reason;
 }

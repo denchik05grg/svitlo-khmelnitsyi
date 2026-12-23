@@ -1,11 +1,12 @@
 // Service worker: робота офлайн (останній завантажений графік), push-сповіщення від сервера і показ сповіщень на Android.
 // Версія застосунку: міняйте разом із ?v=N у index.html та імпортах (тест tests/test_release.mjs звіряє).
 // NOTES — коротко, що нового. Відкритий застосунок покаже це в підказці «Вийшла нова версія».
-const CACHE = 'gpv-v11';
-const NOTES = 'Зведення новин від ШІ, розділ «Хмельницький», підсумок дня о 21:00 та історія змін графіка.';
+const CACHE = 'gpv-v13';
+const NOTES = 'Час прибуття за розкладом на зупинках і вибір напрямку на карті.';
 const SHELL = [
   './', './index.html', './style.css', './app.js', './logic.js', './parser.js', './config.js', './news.js', './push.js',
   './sources.js', './translate.js', './weather.js', './manifest.webmanifest',
+  './transport.js', './arrivals.js', './transport.css', './vendor/leaflet-1.9.4/leaflet.js', './vendor/leaflet-1.9.4/leaflet.css',
   './fonts/onest-cyrillic.woff2', './fonts/onest-latin.woff2',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
 ];
@@ -18,7 +19,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => /^gpv-v\d+$/.test(k) && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -28,6 +29,7 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
+  if (url.pathname === '/transport' || url.pathname === '/transport/stops') return;
   const cacheKey = url.origin + url.pathname; // без ?t=... щоб не накопичувати копії графіка
   // GitHub Pages дозволяє браузеру 10 хв не перевіряти файли. Після оновлення це змішало б старі й нові модулі,
   // тому завжди питаємо сервер, чи файл змінився.

@@ -36,7 +36,7 @@ from telegram.ext import (
     filters,
 )
 
-from hoe import QUEUE_LOOKUP_URL, SCHEDULE_URL, SUBQUEUES, DaySchedule, HoeClient, Interval, merged_outages
+from hoe import QUEUE_LOOKUP_URL, SCHEDULE_URL, SUBQUEUES, DaySchedule, HoeClient, Interval, merge_intervals, merged_outages
 from storage import Storage, User
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -149,25 +149,40 @@ def day_bar(intervals: list[Interval]) -> str:
 
 
 def status_line(schedules: dict[date, DaySchedule], sq: str, moment: datetime) -> str:
+    today = schedules.get(moment.date())
+    known = today is not None and sq in today.queues
     for start, end in outages(schedules, sq):
         if start <= moment < end:
             return f"🔴 Зараз світла немає, за графіком зʼявиться {when(end, moment)}"
-        if start > moment:
+        if start > moment and known:
             return f"🟢 Зараз світло є. Наступне відключення {when(start, moment)}"
-    return "🟢 Зараз світло є. Більше відключень у графіку немає"
+    return "🟢 Зараз світло є. Більше відключень у графіку немає" if known else ""
 
 
-def subqueue_block(sched: DaySchedule, sq: str, status: str | None = None) -> str:
+def day_intervals(sched: DaySchedule, sq: str, previous: DaySchedule | None = None) -> list[Interval]:
+    """Частини відключень у межах доби, включно з тими, які почалися напередодні."""
+    ranges = [(s, min(e, 1440)) for s, e in sched.queues.get(sq, [])]
+    if previous is not None:
+        ranges.extend((0, e - 1440) for _, e in previous.queues.get(sq, []) if e > 1440)
+    return merge_intervals(ranges)
+
+
+def subqueue_block(sched: DaySchedule, sq: str, status: str | None = None, *, previous: DaySchedule | None = None) -> str:
     lines = [f"<b>Підчерга {sq}</b>"]
     if status:
         lines.append(status)
-    intervals = sched.queues.get(sq)
-    if intervals is None:
-        lines.append("❔ Цієї підчерги немає в графіку")
+    intervals = day_intervals(sched, sq, previous)
+    if sq not in sched.queues:
+        if intervals:
+            lines.append(f"🔴 {fmt_interval(intervals[0])} за графіком попереднього дня")
+        lines.append("❔ Даних про цю підчергу на решту доби немає" if intervals else "❔ Цієї підчерги немає в графіку")
     elif not intervals:
         lines.append("✅ Відключень не заплановано")
     else:
         lines += [f"🔴 {fmt_interval(i)}" for i in intervals]
+        for _, end in sched.queues[sq]:
+            if end > 1440:
+                lines.append(f"Продовжиться до {fmt_min(end)} наступного дня")
         lines.append(f"Без світла: {fmt_duration(sum(e - s for s, e in intervals))}")
         lines.append(day_bar(intervals))
     return "\n".join(lines)
@@ -175,36 +190,46 @@ def subqueue_block(sched: DaySchedule, sq: str, status: str | None = None) -> st
 
 def render_day(day: date, user: User, schedules: dict[date, DaySchedule]) -> str:
     header = f"📅 <b>{fmt_day(day)}</b>"
-    sched = schedules.get(day)
-    if sched is None:
-        tail = " Я повідомлю, щойно він зʼявиться." if user.notify_changes else ""
-        return f"{header}\n\nГрафік на цей день ще не опубліковано.{tail}\n\n{SOURCE_LINK}"
-    if not sched.queues:
-        return f"{header}\n\n{html.escape(sched.text)}\n\n{SOURCE_LINK}"
+    sched = schedules.get(day) or DaySchedule(day, {}, "")
+    previous = schedules.get(day - timedelta(days=1))
     moment = now()
     parts = [header]
+    if not sched.queues:
+        parts.append(html.escape(sched.text) or "Немає свіжого графіка на цей день.")
     for sq in user.subqueues:
+        if not sched.queues and not day_intervals(sched, sq, previous):
+            continue
         status = status_line(schedules, sq, moment) if day == moment.date() else None
-        parts.append(subqueue_block(sched, sq, status))
+        parts.append(subqueue_block(sched, sq, status, previous=previous))
     parts.append(SOURCE_LINK)
     return "\n\n".join(parts)
 
 
 def render_full(user: User, schedules: dict[date, DaySchedule]) -> str:
     today = now().date()
-    days = sorted(d for d in schedules if d >= today)
+    days = {d for d in schedules if d >= today}
+    for d, sched in schedules.items():
+        following = d + timedelta(days=1)
+        if following >= today and any(e > 1440 for intervals in sched.queues.values() for _, e in intervals):
+            days.add(following)
     if not days:
-        return f"Актуального графіка на сайті зараз немає.\n\n{SOURCE_LINK}"
+        return f"Немає актуальних даних.\n\n{SOURCE_LINK}"
     parts = []
-    for day in days:
-        sched = schedules[day]
+    for day in sorted(days):
+        sched = schedules.get(day) or DaySchedule(day, {}, "")
+        previous = schedules.get(day - timedelta(days=1))
         lines = [f"📅 <b>{fmt_day(day)}</b>"]
-        if not sched.queues:
+        if not sched.queues and sched.text:
             lines.append(html.escape(sched.text))
         for sq in SUBQUEUES:
-            if sq not in sched.queues:
+            intervals = day_intervals(sched, sq, previous)
+            if not intervals and sq not in sched.queues and (not sched.queues or sq not in user.subqueues):
                 continue
-            text = ", ".join(map(fmt_interval, sched.queues[sq])) or "без відключень"
+            text = ", ".join(map(fmt_interval, intervals))
+            if sq not in sched.queues:
+                text = f"{text}, далі немає даних" if text else "немає даних"
+            elif not text:
+                text = "без відключень"
             line = f"{sq} — {text}"
             lines.append(f"<b>👉 {line}</b>" if sq in user.subqueues else line)
         parts.append("\n".join(lines))
@@ -579,7 +604,7 @@ async def send(bot, chat_id: int, text: str) -> bool:
     return False
 
 
-async def notify_schedule(bot, new: DaySchedule, old: DaySchedule | None) -> None:
+async def notify_schedule(bot, new: DaySchedule, old: DaySchedule | None, previous: DaySchedule | None = None) -> None:
     """Розсилає підписникам новий або змінений графік (лише для їхніх підчерг)."""
     for user in storage.all_users():
         if not user.notify_changes:
@@ -592,12 +617,14 @@ async def notify_schedule(bot, new: DaySchedule, old: DaySchedule | None) -> Non
                 continue
             if old is None or not old.queues:
                 parts = [f"📅 Опубліковано графік на <b>{fmt_day(new.day, capital=False)}</b>"]
-                parts += [subqueue_block(new, sq) for sq in user.subqueues]
+                parts += [subqueue_block(new, sq, previous=previous) for sq in user.subqueues]
             else:
                 parts = [f"✏️ <b>Змінено графік на {fmt_day(new.day, capital=False)}</b>"]
                 for sq in changed:
-                    was = ", ".join(map(fmt_interval, old.queues.get(sq, []))) or "без відключень"
-                    parts.append(f"{subqueue_block(new, sq)}\n<i>Було: {was}</i>")
+                    was = "немає даних"
+                    if sq in old.queues:
+                        was = ", ".join(map(fmt_interval, old.queues[sq])) or "без відключень"
+                    parts.append(f"{subqueue_block(new, sq, previous=previous)}\n<i>Було: {was}</i>")
             parts.append(SOURCE_LINK)
             text = "\n\n".join(parts)
         await send(bot, user.chat_id, text)
@@ -624,7 +651,8 @@ async def poll_site(context: ContextTypes.DEFAULT_TYPE) -> None:
         storage.save_schedule(new)
         log.info("Графік на %s %s", day, "змінено" if old else "додано")
         if not first_run and day >= today:
-            await notify_schedule(context.bot, new, old)
+            previous = day - timedelta(days=1)
+            await notify_schedule(context.bot, new, old, fresh.get(previous) or stored.get(previous))
 
 
 async def check_reminders(context: ContextTypes.DEFAULT_TYPE) -> None:

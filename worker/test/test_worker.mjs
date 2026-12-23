@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createECDH, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import ece from 'http_ece';
-import worker, { changeMessages, parseAddressQueues } from '../src/index.js';
+import worker, { PushState, changeMessages, parseAddressQueues } from '../src/index.js';
 import { parseDigest, parseRssLite, parseTelegramLite, recapSources } from '../src/digest.js';
 import { b64u, encrypt, generateVapidKeys, vapidAuth } from '../src/webpush.js';
 
@@ -33,6 +33,40 @@ function memoryKV(initial = {}) {
     async put(key, value) { this.writes++; data.set(key, value); },
   };
 }
+
+/** Те саме сховище після перезапуску Durable Object, послідовна обробка запитів. */
+function memoryPushState(kv) {
+  const data = new Map();
+  const writes = [];
+  let queued = Promise.resolve();
+  const ctx = {
+    storage: {
+      async get(key) { return structuredClone(data.get(key)); },
+      async put(key, value) { writes.push(key); data.set(key, structuredClone(value)); },
+    },
+    blockConcurrencyWhile(fn) {
+      const result = queued.then(fn);
+      queued = result.catch(() => {});
+      return result;
+    },
+  };
+  let state = new PushState(ctx, { KV: kv });
+  return {
+    writes, data,
+    restart() { state = new PushState(ctx, { KV: kv }); },
+    getByName(name) {
+      assert.equal(name, 'subscriptions');
+      return { fetch: (url, init) => state.fetch(new Request(url, init)) };
+    },
+  };
+}
+
+const post = (env, path, body) => worker.fetch(new Request(`https://svitlo.example/${path}`, {
+  method: 'POST', body: JSON.stringify(body),
+}), env);
+const subscribe = (env, subscription, prefs = {}) => post(env, 'subscribe', { subscription, subqueues: ['3.1'], ...prefs });
+const cancel = (env, { endpoint }) => post(env, 'unsubscribe', { endpoint });
+const countSubs = async (env) => (await (await worker.fetch(new Request('https://svitlo.example/status'), env)).json()).subscriptions;
 
 /** Підроблений Workers AI: записує запити і відповідає заданим текстом (або помилкою). */
 function mockAI(reply = '- Пункт.') {
@@ -73,14 +107,23 @@ function mockNetwork(pageHtml, pushStatus = 201) {
   return pushes;
 }
 
-async function runTick(env, iso) {
+async function runTick(env, iso, actual = iso, repeats = 1) {
   const jobs = [];
-  await worker.scheduled({ scheduledTime: at(iso) }, env, { waitUntil: (p) => jobs.push(p) });
-  await Promise.all(jobs);
+  const readClock = Date.now;
+  Date.now = () => at(actual);
+  try {
+    for (let i = 0; i < repeats; i++) {
+      await worker.scheduled({ scheduledTime: at(iso) }, env, { waitUntil: (p) => jobs.push(p) });
+    }
+    await Promise.all(jobs);
+  } finally {
+    Date.now = readClock;
+  }
 }
 
 const vapid = await generateVapidKeys();
-const baseEnv = (kv) => ({ KV: kv, VAPID_PUBLIC_KEY: vapid.publicKey, VAPID_PRIVATE_JWK: vapid.privateJwk, VAPID_SUBJECT: 'https://example.github.io/app/' });
+const baseEnv = (kv) => ({ KV: kv, PUSH_STATE: memoryPushState(kv),
+  VAPID_PUBLIC_KEY: vapid.publicKey, VAPID_PRIVATE_JWK: vapid.privateJwk, VAPID_SUBJECT: 'https://example.github.io/app/' });
 
 const tests = {
   async 'шифрування сумісне з еталонною реалізацією'() {
@@ -109,16 +152,63 @@ const tests = {
     const req = (body) => new Request('https://svitlo.example/subscribe', { method: 'POST', body: JSON.stringify(body) });
     const body = { subscription: phone.subscription, subqueues: ['3.1', '9.9'], leadMin: 30, notifyOn: true, notifyChanges: true };
     assert.equal((await worker.fetch(req(body), env)).status, 200);
+    const writes = env.PUSH_STATE.writes.length;
     assert.equal((await worker.fetch(req(body), env)).status, 200);
-    assert.equal(kv.writes, 1);
-    const [sub] = Object.values(await kv.get('subs', 'json'));
+    assert.equal(env.PUSH_STATE.writes.length, writes);
+    assert.equal(kv.writes, 0);
+    const [sub] = Object.values(env.PUSH_STATE.data.get('subs'));
     assert.deepEqual(sub.subqueues, ['3.1']);
     const bad = await worker.fetch(req({ ...body, subscription: { ...phone.subscription, endpoint: 'https://evil.example/x' } }), env);
     assert.equal(bad.status, 400);
     // підсумок дня — лише якщо застосунок явно його ввімкнув (старі версії про нього не знають)
     assert.equal(sub.recap, false);
     await worker.fetch(req({ ...body, notifyRecap: true }), env);
-    assert.equal(Object.values(await kv.get('subs', 'json'))[0].recap, true);
+    assert.equal(Object.values(env.PUSH_STATE.data.get('subs'))[0].recap, true);
+  },
+
+  async 'підписки: одночасна реєстрація, зміни та відписка не перекривають одна одну'() {
+    const env = baseEnv(memoryKV());
+    const [a, b, c] = ['a', 'b', 'c'].map((s) => device(`https://web.push.apple.com/${s}`).subscription);
+    const added = await Promise.all([subscribe(env, a), subscribe(env, b)]);
+    assert.deepEqual(added.map((r) => r.status), [200, 200]);
+    assert.equal(await countSubs(env), 2);
+    await Promise.all([subscribe(env, a, { leadMin: 60 }), cancel(env, b), subscribe(env, c)]);
+    const subs = Object.values(env.PUSH_STATE.data.get('subs'));
+    assert.equal(subs.length, 2);
+    assert.equal(subs.find((s) => s.endpoint === a.endpoint).leadMin, 60);
+    assert.ok(subs.some((s) => s.endpoint === c.endpoint));
+    assert.equal(env.KV.writes, 0);
+  },
+
+  async 'підписки: стара база імпортується один раз, навіть якщо всі відпишуться'() {
+    const phone = device('https://web.push.apple.com/old').subscription;
+    const seed = baseEnv(memoryKV());
+    await subscribe(seed, phone);
+    const old = seed.PUSH_STATE.data.get('subs');
+    const kv = memoryKV({ subs: old });
+    const env = baseEnv(kv);
+    assert.equal(await countSubs(env), 1);
+    assert.equal((await cancel(env, phone)).status, 200);
+    env.PUSH_STATE.restart();
+    assert.equal(await countSubs(env), 0);
+    assert.deepEqual(kv.reads.filter((key) => key === 'subs'), ['subs']);
+    assert.deepEqual(await kv.get('subs', 'json'), old);
+    assert.equal(kv.writes, 0);
+  },
+
+  async 'підписки: на останнє місце претендують два пристрої, чинний може змінити налаштування'() {
+    const phone = device('https://web.push.apple.com/first').subscription;
+    const old = Object.fromEntries(Array.from({ length: 49 }, (_, i) => [i, { ...phone, endpoint: phone.endpoint + i }]));
+    const env = baseEnv(memoryKV({ subs: old }));
+    const pair = [phone, { ...phone, endpoint: phone.endpoint + '-second' }];
+    const added = await Promise.all(pair.map((s) => subscribe(env, s)));
+    assert.deepEqual(added.map((r) => r.status).sort(), [200, 429]);
+    assert.equal(await countSubs(env), 50);
+    const first = added.findIndex((r) => r.status === 200);
+    assert.equal((await subscribe(env, pair[first], { leadMin: 15 })).status, 200);
+    await cancel(env, pair[first]);
+    assert.equal((await subscribe(env, pair[1 - first])).status, 200);
+    assert.equal(await countSubs(env), 50);
   },
 
   async 'історія змін: сервер записує, що змінилося, і віддає застосунку'() {
@@ -346,6 +436,50 @@ const tests = {
     assert.equal(JSON.parse(phone.decrypt(pushes[1].body)).title, '🟢 Підчерга 3.1: світло зʼявиться о 17:00');
   },
 
+  async 'пропущені хвилини: один пакет на всі пристрої, точний залишок часу, без повтору'() {
+    const first = device('https://web.push.apple.com/first');
+    const second = device('https://web.push.apple.com/second');
+    const env = baseEnv(memoryKV());
+    await Promise.all([first, second].map((phone) => subscribe(env, phone.subscription, { notifyOn: true })));
+    const pushes = mockNetwork(fixture('2026-11-30.html'));
+    await runTick(env, '2026-11-30T11:29:00Z');
+    const writes = env.PUSH_STATE.writes.length, kvWrites = env.KV.writes;
+    await runTick(env, '2026-11-30T11:31:00Z', '2026-11-30T11:32:00Z', 2);
+    assert.equal(pushes.length, 2);
+    const mine = pushes.find((p) => p.endpoint === first.subscription.endpoint);
+    assert.equal(JSON.parse(first.decrypt(mine.body)).title, '⚠️ Підчерга 3.1: через 28 хв відключення');
+    assert.equal(mine.headers.TTL, '1680');
+    env.PUSH_STATE.restart();
+    await runTick(env, '2026-11-30T11:33:00Z');
+    assert.equal(pushes.length, 2);
+    assert.equal(env.PUSH_STATE.writes.length, writes + 1);
+    assert.equal(env.KV.writes, kvWrites);
+    await runTick(env, '2026-11-30T14:56:00Z');
+    await runTick(env, '2026-11-30T14:57:00Z');
+    assert.equal(pushes.length, 4);
+    assert.equal(pushes[2].headers.TTL, '240');
+  },
+
+  async 'нагадування: новий сервер без старої бази може надолужити пропуск з першого запуску'() {
+    const phone = device('https://web.push.apple.com/new');
+    const env = baseEnv(memoryKV());
+    await subscribe(env, phone.subscription);
+    const pushes = mockNetwork(fixture('2026-11-30.html'));
+    await runTick(env, '2026-11-30T11:31:00Z');
+    assert.equal(pushes.length, 1);
+    assert.equal(JSON.parse(phone.decrypt(pushes[0].body)).title, '⚠️ Підчерга 3.1: через 29 хв відключення');
+  },
+
+  async 'нагадування: не надсилати прострочене попередження або нагадування після перенесення з KV'() {
+    const phone = device('https://web.push.apple.com/migrate');
+    const env = baseEnv(memoryKV({ subs: { a: { ...phone.subscription, subqueues: ['3.1'], leadMin: 30, notifyOn: true } } }));
+    const pushes = mockNetwork(fixture('2026-11-30.html'));
+    await runTick(env, '2026-11-30T11:31:00Z');
+    await runTick(env, '2026-11-30T11:32:00Z');
+    await runTick(env, '2026-11-30T14:55:00Z', '2026-11-30T15:00:00Z');
+    assert.equal(pushes.length, 0);
+  },
+
   async 'зміна графіка: повідомлення лише тим, кого вона стосується'() {
     const old = { days: [{ date: '2026-11-30', queues: { '3.1': [[840, 1020]], '1.1': [[0, 60]] }, text: '' }], asOf: 1 };
     const fresh = structuredClone(old);
@@ -364,9 +498,26 @@ const tests = {
     const phone = device('https://fcm.googleapis.com/fcm/send/xyz');
     const kv = memoryKV({ subs: { a: { ...phone.subscription, subqueues: ['3.1'], leadMin: 30, notifyOn: false, notifyChanges: true } } });
     const pushes = mockNetwork(fixture('2026-11-30.html'), 410);
-    await runTick(baseEnv(kv), '2026-11-30T11:30:00Z');
+    const env = baseEnv(kv);
+    await runTick(env, '2026-11-30T11:30:00Z');
     assert.equal(pushes.length, 1);
-    assert.deepEqual(await kv.get('subs', 'json'), {});
+    assert.equal(await countSubs(env), 0);
+  },
+
+  async 'запізніла відповідь 410 не скасовує оновлену підписку'() {
+    const env = baseEnv(memoryKV());
+    const { subscription } = device('https://web.push.apple.com/refresh');
+    await subscribe(env, subscription);
+    const pushes = mockNetwork(fixture('2026-11-30.html'), 410);
+    const network = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      if (url === subscription.endpoint) await subscribe(env, subscription, { leadMin: 60 });
+      return network(url, init);
+    };
+    await runTick(env, '2026-11-30T11:30:00Z');
+    assert.equal(pushes.length, 1);
+    assert.equal(await countSubs(env), 1);
+    assert.equal(Object.values(env.PUSH_STATE.data.get('subs'))[0].leadMin, 60);
   },
 
   async 'посередник пускає лише дозволені сайти'() {

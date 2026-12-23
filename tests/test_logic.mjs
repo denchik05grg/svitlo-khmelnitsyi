@@ -37,6 +37,60 @@ const tests = {
     assert.equal(merged.length, 1);
     assert.equal(L.when(merged[0][1], at('2026-12-05T21:30:00Z')), 'завтра о 02:00');
   },
+  'відсутня підчерга відрізняється від явного графіка без відключень'() {
+    const sample = { days: fixture('2026-12-30') };
+    const now = L.kyivTime('2026-12-31', 570);
+    const [day, next] = sample.days;
+    assert.equal(L.statusAt(sample, '1.1', now).kind, 'off');
+    assert.equal(L.statusAt(sample, '2.1', now).kind, 'on');
+    assert.equal(L.statusAt(sample, '3.1', now).kind, 'unknown');
+    assert.equal(L.describeDay(day, ['2.1', '3.1']), '2.1: без відключень\n3.1: немає даних');
+    assert.equal(L.describeDay(next, ['2.1']), next.text);
+    const future = { days: [day, { date: next.date, queues: { '3.1': [[60, 120]] } }] };
+    assert.equal(L.statusAt(future, '3.1', now).kind, 'unknown');
+  },
+  'нічний інтервал діє навіть без нового графіка, після нього статус невідомий'() {
+    const [day, next] = fixture('2026-12-30');
+    const during = L.kyivTime(next.date, 60), until = L.kyivTime(next.date, 120);
+    const sample = { days: [day] };
+    assert.deepEqual(L.statusAt(sample, '1.2', during), { kind: 'off', until });
+    assert.equal(L.statusAt(sample, '1.2', until).kind, 'unknown');
+    assert.deepEqual(L.dayIntervals(sample, next.date, '1.2'), { known: false, intervals: [[0, 120]] });
+    sample.days.push(next);
+    assert.equal(L.statusAt(sample, '1.2', during).kind, 'off');
+    assert.equal(L.statusAt(sample, '1.2', until).kind, 'text');
+    assert.match(L.describeDay(next, ['1.2'], sample), /00:00–02:00/);
+  },
+  'добові суми розділяють ніч і не дублюють накладені інтервали'() {
+    const [day] = fixture('2026-12-30');
+    const next = { date: '2027-01-01', queues: { '1.2': [[30, 180], [780, 900]] } };
+    const sample = { days: [day, next] };
+    assert.deepEqual(L.dayIntervals(sample, day.date, '1.2').intervals, [[1320, 1440]]);
+    const morning = L.dayIntervals(sample, next.date, '1.2');
+    assert.deepEqual(morning, { known: true, intervals: [[0, 180], [780, 900]] });
+    assert.equal(L.totalMinutes(morning.intervals), 300);
+    assert.equal(L.mergedOutages(sample, '1.2').length, 2);
+    assert.equal(L.statusAt(sample, '1.2', L.kyivTime(next.date, 65)).until, L.kyivTime(next.date, 180));
+    assert.equal(L.describeDay(day, ['1.2'], sample), '1.2: 22:00–02:00');
+    next.queues['1.2'] = [];
+    assert.equal(L.describeDay(next, ['1.2'], sample), '1.2: 00:00–02:00');
+    assert.deepEqual(day.queues['1.2'], [[1320, 1560]], 'початковий графік залишився незмінним');
+  },
+  'зникнення і поява підчерги враховуються навіть для порожнього списку'() {
+    const date = '2026-12-31';
+    for (const times of [[], [[60, 120]]]) {
+      const full = { days: [{ date, queues: { '1.1': [], '3.1': times } }] };
+      const partial = { days: [{ date, queues: { '1.1': [] } }] };
+      const before = L.scheduleChanges(null, full, ['3.1'], date);
+      const partialState = L.scheduleChanges(before.hashes, partial, ['3.1'], date);
+      assert.deepEqual(partialState.changes, [{ date, kind: 'changed', subqueues: ['3.1'] }]);
+      assert.deepEqual(L.scheduleChanges(partialState.hashes, full, ['3.1'], date).changes, partialState.changes);
+      const [removed] = L.historyFor(L.scheduleDiff(full, partial, date), ['3.1']);
+      assert.deepEqual(removed.queues['3.1'], { before: times, after: [], missing: true });
+      const [restored] = L.scheduleDiff(partial, full, date);
+      assert.deepEqual(restored.queues['3.1'], { before: null, after: times });
+    }
+  },
   'попередження'() {
     const now = at('2026-11-30T11:40:00Z');
     const due = L.dueNotifications(data, ['3.1', '2.2'], { leadMin: 30, notifyOn: true }, now);

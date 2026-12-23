@@ -9,10 +9,19 @@ preview_urls = false
 [triggers]
 crons = ["* * * * *"]
 
-# Сховище підписок. id друкує команда `npx wrangler kv namespace create KV`
+# Графік, історія, підсумки та попередній список підписок для перенесення.
 [[kv_namespaces]]
 binding = "KV"
 id = "2c8c02af79764960bb7aa71e29b4447e"
+
+# Один Durable Object відповідає за підписки і відсутність повторних нагадувань.
+[[durable_objects.bindings]]
+name = "PUSH_STATE"
+class_name = "PushState"
+
+[[migrations]]
+tag = "push-v1"
+new_sqlite_classes = ["PushState"]
 
 # Безкоштовний ШІ Cloudflare для зведень новин (10 000 «нейронів» на добу; понад ліміт — помилка, а не оплата)
 [ai]

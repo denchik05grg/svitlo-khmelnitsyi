@@ -7,6 +7,7 @@
 //   * збирає новини для підсумку дня і о 21:00 надсилає його (digest.js).
 // HTTP:
 //   GET  /status        чи працює сервер: дні графіка, кількість підписок
+//   GET  /transport, /transport/stops   позиції транспорту та зупинки
 //   GET  /proxy?url=…   сторінка hoe.com.ua, новинного сайту зі списку docs/sources.js або публічного Telegram-каналу
 //   GET  /history       історія змін графіка за тиждень: {entries: [{at, date, kind, queues, text?}]} (docs/logic.js: scheduleDiff)
 //   POST /digest        зведення розділу новин від ШІ                {group, period, items} → {sections, count}
@@ -20,23 +21,25 @@
 //        houses?street=280957            → ["1", "2", "3А", …]
 //        queues?street=280957&house=3А   → {subqueues: ["3.1"], text}
 //
-// Сховище — Workers KV (привʼязка KV): "subs" (усі підписки), "state" (останній графік), "history" (зміни графіка),
+// Durable Object PUSH_STATE зберігає підписки й маркери нагадувань. Workers KV: "state" (останній графік), "history" (зміни графіка),
 // "recap" і "recap:pool" (підсумок дня і новини, зібрані для нього), "ai:<дата>" (скільки ШІ витрачено за добу).
 // ШІ — Workers AI (привʼязка AI), безкоштовний ліміт; APP_ORIGIN — адреса застосунку, якому дозволено просити зведення.
 // Ключі VAPID: VAPID_PUBLIC_KEY (змінна у wrangler.toml) і VAPID_PRIVATE_JWK (секрет: npx wrangler secret put).
 
-import * as L from '../../docs/logic.js?v=11';
-import { parseSchedule } from '../../docs/parser.js?v=11';
-import { PROXY_HOSTS } from '../../docs/sources.js?v=11';
+import * as L from '../../docs/logic.js?v=13';
+import { parseSchedule } from '../../docs/parser.js?v=13';
+import { PROXY_HOSTS } from '../../docs/sources.js?v=13';
 import { sendPush } from './webpush.js';
 import { allowedOrigin, makeDigest, recapMessage, recapTick } from './digest.js';
+import { pushState } from './push-state.js';
+import { transport } from './transport.js';
+export { PushState } from './push-state.js';
 
 const SCHEDULE_URL = 'https://hoe.com.ua/page/pogodinni-vidkljuchennja';
 const BOT_UA = 'Mozilla/5.0 (compatible; GPV-notify-bot)';
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
 const PUSH_HOSTS = /(^|\.)(push\.apple\.com|fcm\.googleapis\.com|android\.googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com)$/;
 const LEADS = [0, 15, 30, 60];
-const MAX_SUBS = 50; // застосунок для себе й близьких: більше підписок не приймаємо
 const MIN = 60_000;
 
 const CORS = {
@@ -49,13 +52,15 @@ const CORS = {
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', ...CORS } });
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     const url = new URL(request.url);
     try {
       switch (`${request.method} ${url.pathname}`) {
         case 'GET /': return json({ ok: true, service: 'svitlo' });
         case 'GET /status': return await status(env);
+        case 'GET /transport':
+        case 'GET /transport/stops': return await transport(request, ctx);
         case 'GET /proxy': return await proxy(url.searchParams.get('url'));
         case 'GET /history': return json({ entries: (await env.KV.get('history', 'json')) ?? [] });
         case 'GET /recap': return json((await env.KV.get('recap', 'json')) ?? {});
@@ -222,7 +227,7 @@ async function subId(endpoint) {
   return [...new Uint8Array(hash).slice(0, 12)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-const loadSubs = async (env) => (await env.KV.get('subs', 'json')) ?? {};
+const loadSubs = (env) => pushState(env, 'list');
 
 function validEndpoint(endpoint, env) {
   try {
@@ -234,12 +239,13 @@ function validEndpoint(endpoint, env) {
 
 async function subscribe(body, env) {
   const s = body?.subscription;
-  if (!validEndpoint(s?.endpoint, env) || typeof s?.keys?.p256dh !== 'string' || typeof s?.keys?.auth !== 'string') {
+  if (typeof s?.endpoint !== 'string' || s.endpoint.length > 4096 || !validEndpoint(s.endpoint, env)
+    || typeof s.keys?.p256dh !== 'string' || s.keys.p256dh.length > 128
+    || typeof s.keys?.auth !== 'string' || s.keys.auth.length > 128
+    || (body.subqueues != null && !Array.isArray(body.subqueues))) {
     return json({ error: 'bad subscription' }, 400);
   }
   const id = await subId(s.endpoint);
-  const subs = await loadSubs(env);
-  if (!subs[id] && Object.keys(subs).length >= MAX_SUBS) return json({ error: 'too many subscriptions' }, 429);
   const entry = {
     endpoint: s.endpoint,
     keys: { p256dh: s.keys.p256dh, auth: s.keys.auth },
@@ -249,20 +255,14 @@ async function subscribe(body, env) {
     notifyChanges: body.notifyChanges !== false,
     recap: body.notifyRecap === true, // старі версії застосунку про підсумок не знають: лише якщо ввімкнено явно
   };
-  if (JSON.stringify(subs[id]) !== JSON.stringify(entry)) { // не витрачаємо ліміт записів KV, якщо нічого не змінилося
-    subs[id] = entry;
-    await env.KV.put('subs', JSON.stringify(subs));
-  }
+  const { full } = await pushState(env, 'subscribe', { id, entry });
+  if (full) return json({ error: 'too many subscriptions' }, 429);
   return json({ ok: true, id });
 }
 
 async function unsubscribe(body, env) {
   const id = await subId(String(body?.endpoint ?? ''));
-  const subs = await loadSubs(env);
-  if (subs[id]) {
-    delete subs[id];
-    await env.KV.put('subs', JSON.stringify(subs));
-  }
+  await pushState(env, 'remove', { entries: [[id]] });
   return json({ ok: true });
 }
 
@@ -307,16 +307,10 @@ export function changeMessages(oldData, newData, sub, nowMs) {
   const before = L.scheduleChanges(null, oldData, sub.subqueues, today).hashes;
   return L.scheduleChanges(before, newData, sub.subqueues, today).changes.map((c) => ({
     title: `${c.kind === 'new' ? '📅 Опубліковано' : '✏️ Змінено'} графік на ${L.dayWord(c.date, nowMs)}`,
-    body: L.describeDay(L.getDay(newData, c.date), c.subqueues),
+    body: L.describeDay(L.getDay(newData, c.date), c.subqueues, newData),
     tag: `schedule:${c.date}`,
     ttl: 6 * 3600,
   }));
-}
-
-/** Попередження, які треба надіслати саме цієї хвилини. */
-export function reminderMessages(data, sub, tickMs) {
-  return L.notificationsAt(data, sub.subqueues, { leadMin: sub.leadMin, notifyOn: sub.notifyOn }, tickMs)
-    .map((n) => ({ title: n.title, body: n.body, tag: n.key, ttl: Math.max(60, (n.expires - tickMs) / 1000) }));
 }
 
 /** Дописує в історію, що саме змінилося (перший запуск, коли порівнювати нема з чим, пропускаємо). */
@@ -328,28 +322,29 @@ async function recordHistory(env, oldData, newData, tickMs) {
 }
 
 async function tick(env, tickMs) {
-  const [subs, state] = await Promise.all([loadSubs(env), env.KV.get('state', 'json')]);
-  const outbox = []; // [id, message]
-  let data = state?.data ?? null;
+  const state = await env.KV.get('state', 'json');
+  const oldData = state?.data ?? null;
+  let data = oldData;
 
   const scheduleMinute = !data || Math.floor(tickMs / MIN) % 5 === 0;
   if (scheduleMinute) {
     try {
       const fresh = await fetchSchedule(tickMs);
-      const merged = L.mergeSources([data, fresh], L.kyivDate(tickMs));
-      if (JSON.stringify(merged?.days) !== JSON.stringify(data?.days)) {
-        for (const [id, sub] of Object.entries(subs)) for (const m of changeMessages(data, merged, sub, tickMs)) outbox.push([id, m]);
-        await env.KV.put('state', JSON.stringify({ data: merged, changedAt: tickMs }));
-        await recordHistory(env, data, merged, tickMs);
-      }
-      data = merged;
+      data = L.mergeSources([data, fresh], L.kyivDate(tickMs));
     } catch (err) {
       console.warn('Графік не завантажено:', err?.message ?? err);
     }
   }
 
-  if (data) {
-    for (const [id, sub] of Object.entries(subs)) for (const m of reminderMessages(data, sub, tickMs)) outbox.push([id, m]);
+  const { subs, reminders: outbox } = await pushState(env, 'tick', { data, nowMs: Math.max(tickMs, Date.now()) });
+  if (data !== oldData && JSON.stringify(data?.days) !== JSON.stringify(oldData?.days)) {
+    for (const [id, sub] of Object.entries(subs)) for (const m of changeMessages(oldData, data, sub, tickMs)) outbox.push([id, m]);
+    try {
+      await env.KV.put('state', JSON.stringify({ data, changedAt: tickMs }));
+      await recordHistory(env, oldData, data, tickMs);
+    } catch (err) {
+      console.warn('Графік не збережено:', err?.message ?? err);
+    }
   }
   try {
     await recapTick(env, tickMs, {
@@ -371,8 +366,6 @@ async function tick(env, tickMs) {
     }
   }));
   if (gone.size) {
-    const latest = await loadSubs(env);
-    for (const id of gone) delete latest[id];
-    await env.KV.put('subs', JSON.stringify(latest));
+    await pushState(env, 'remove', { entries: [...gone].map((id) => [id, subs[id]]) });
   }
 }

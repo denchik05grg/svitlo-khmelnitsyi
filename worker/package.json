@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "keys": "node scripts/keys.mjs",
-    "test": "node test/test_worker.mjs",
+    "test": "node test/test_worker.mjs && node test/test_transport.mjs",
     "dev": "wrangler dev --test-scheduled",
     "deploy": "wrangler deploy"
   },

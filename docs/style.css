@@ -689,7 +689,7 @@ select.addr-input:disabled { color: var(--muted); }
 /* ---------- нижня панель вкладок */
 .tabbar {
   position: fixed; z-index: 8; left: 50%; bottom: calc(10px + env(safe-area-inset-bottom)); transform: translateX(-50%);
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: min(460px, calc(100% - 20px)); padding: 6px; border-radius: 26px;
+  display: grid; grid-template-columns: 1fr 1fr 1fr 1.16fr 1.35fr; width: min(530px, calc(100% - 20px)); padding: 6px; border-radius: 26px;
   background: color-mix(in srgb, var(--surface) 90%, transparent); border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
   -webkit-backdrop-filter: saturate(1.6) blur(18px); backdrop-filter: saturate(1.6) blur(18px);
   box-shadow: 0 10px 30px rgb(10 14 26 / 16%), 0 1px 2px rgb(10 14 26 / 8%);
@@ -702,8 +702,14 @@ select.addr-input:disabled { color: var(--muted); }
 .tabbar a[aria-current="page"] { background: var(--surface-2); color: var(--ink); }
 .tabbar span { white-space: nowrap; }
 .tab-short { display: none; }
-@media (max-width: 399px) { .tabbar a { font-size: .6875rem; } }
-@media (max-width: 359px) { .tab-long { display: none; } .tab-short { display: inline; } } /* «Налаштування» не влазить у чверть екрана */
+@media (max-width: 479px) {
+  .tabbar a { font-size: .6875rem; }
+  .tab-long { display: none; } .tab-short { display: inline; }
+}
+@media (max-width: 359px) {
+  .tabbar { width: calc(100% - 10px); padding-inline: 3px; }
+  .tabbar a { font-size: .625rem; }
+}
 .tabbar a[aria-current="page"][data-nav="power"] svg { fill: var(--lit); stroke: var(--lit); }
 
 /* ---------- підказка «Вийшла нова версія»: зверху, як банер сповіщення на iPhone */

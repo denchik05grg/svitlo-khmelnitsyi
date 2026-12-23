@@ -1,11 +1,12 @@
-import { LIVE_RELAY, SERVER_URL, TELEGRAM_BOT } from './config.js?v=11';
-import * as L from './logic.js?v=11';
-import { NewsFeed, NEWS_HOURS } from './news.js?v=11';
-import { parseSchedule } from './parser.js?v=11';
-import * as Push from './push.js?v=11';
-import { NEWS_GROUPS, SOURCES, telegramName } from './sources.js?v=11';
-import { LANG_NAMES, Translator } from './translate.js?v=11';
-import * as W from './weather.js?v=11';
+import { LIVE_RELAY, SERVER_URL, TELEGRAM_BOT } from './config.js?v=13';
+import * as L from './logic.js?v=13';
+import { NewsFeed, NEWS_HOURS } from './news.js?v=13';
+import { parseSchedule } from './parser.js?v=13';
+import * as Push from './push.js?v=13';
+import { NEWS_GROUPS, SOURCES, telegramName } from './sources.js?v=13';
+import { LANG_NAMES, Translator } from './translate.js?v=13';
+import * as W from './weather.js?v=13';
+import { createTransport } from './transport.js?v=13';
 
 const SOURCE_URL = 'https://hoe.com.ua/page/pogodinni-vidkljuchennja';
 const SAVED_URL = 'data/schedule.json';
@@ -15,7 +16,7 @@ const TICK_MS = 15_000;        // як часто оновлювати відл�
 const WEATHER_MS = 30 * 60_000;      // як часто оновлювати погоду
 const WEATHER_RETRY_MS = 5 * 60_000; // коли пробувати ще раз, якщо погода не завантажилася
 const LEAD_OPTIONS = [15, 30, 60, 0];
-const VIEWS = ['power', 'news', 'weather', 'settings'];
+const VIEWS = ['power', 'news', 'weather', 'transport', 'settings'];
 const NEWS_PAGE = 60;
 const GROUP_NAMES = Object.fromEntries(NEWS_GROUPS);
 
@@ -60,6 +61,7 @@ const state = {
   ownChannels: store.get('gpv.ownChannels', []),
   translate: store.get('gpv.translate', true),
   nudgeHidden: store.get('gpv.nudgeHidden', false),
+  muted: store.get('gpv.muted', false),
 };
 
 // Посилання виду ?q=3.1 або ?q=2.2,3.1 одразу обирає підчерги (зручно, щоб поділитися)
@@ -76,7 +78,8 @@ const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platfor
 const isInstalled = () => navigator.standalone === true
   || ['standalone', 'minimal-ui', 'fullscreen'].some((mode) => matchMedia(`(display-mode: ${mode})`).matches);
 const notifSupported = 'Notification' in window;
-const canNotify = () => notifSupported && Notification.permission === 'granted';
+const canNotify = () => !state.muted && notifSupported && Notification.permission === 'granted'
+  && !(Push.pushSupported() && ['unknown', 'busy'].includes(state.push.status));
 const pushActive = () => state.push.status === 'on';
 const hasQueues = (day) => Object.keys(day?.queues ?? {}).length > 0;
 const prefs = () => ({
@@ -409,10 +412,18 @@ function renderStage(nowMs) {
       : message('Графік не завантажився', 'Перевірте інтернет і натисніть кнопку оновлення вгорі.');
   } else {
     const st = L.statusAt(state.data, sq, nowMs);
+    const todayIso = L.kyivDate(nowMs);
+    const { known, intervals } = L.dayIntervals(state.data, todayIso, sq);
     if (st.kind === 'unknown') {
-      html = message('Графіка на сьогодні немає', 'На hoe.com.ua його ще не опублікували, або відключень не планують.');
+      spoken = hasQueues(L.getDay(state.data, todayIso)) ? `Немає даних про підчергу ${sq}` : 'Немає даних на сьогодні';
+      html = message(spoken, state.loading ? 'Звіряю графік…' : 'Перевірте графік на hoe.com.ua або оновіть його пізніше.');
     } else if (st.kind === 'text') {
       html = message('Сьогодні без графіка підчерг', st.text);
+    } else if (!known) {
+      // До завершення вчорашнього інтервалу відключення відоме, решта доби — ні.
+      mode = 'off';
+      spoken = `За графіком світла немає до ${L.kyivHM(st.until)}`;
+      html = message(spoken, `Залишилося ${L.fmtDuration(Math.ceil((st.until - nowMs) / 60_000))}. Далі даних немає.`);
     } else {
       mode = st.kind;
       const target = st.kind === 'off' ? st.until : st.next;
@@ -424,8 +435,6 @@ function renderStage(nowMs) {
         count = `<div class="dial-sub">${action} через</div><div class="dial-count">${L.durationParts(left).map(([n, unit]) => `<b>${n}</b><span>${unit}</span>`).join('')}</div>`;
         sub = L.when(target, nowMs);
       }
-      const todayIso = L.kyivDate(nowMs);
-      const intervals = L.getDay(state.data, todayIso).queues[sq] ?? [];
       const outages = L.mergedOutages(state.data, sq);
       const after = outages.find(([s]) => s > (st.kind === 'off' ? st.until : nowMs));
       const total = L.totalMinutes(intervals);
@@ -459,7 +468,7 @@ function renderFresh(nowMs) {
 
 function renderNudge() {
   let html = '';
-  if (!state.nudgeHidden && state.subqueues.length) {
+  if (!state.muted && !state.nudgeHidden && state.subqueues.length) {
     const close = '<button type="button" class="nudge-close" data-action="hide-nudge" aria-label="Сховати">×</button>';
     if (isIOS && !isInstalled()) {
       html = `<div class="nudge"><div><b>Сповіщення на iPhone</b><p>Додайте застосунок на початковий екран: «Поділитися» → «На початковий екран», і відкрийте його з іконки.</p></div>${close}</div>`;
@@ -480,14 +489,24 @@ function selectedDate(nowMs) {
 
 const outagesWord = (n) => (n >= 1 && n <= 4 ? 'відключення' : 'відключень');
 
-function slot([s, e], dayIso, nowMs, isToday, isNext) {
+function slot([s, e], dayIso, nowMs, isToday, isNext, until) {
   const start = L.kyivTime(dayIso, s), end = L.kyivTime(dayIso, e);
   let cls = '', note = '';
   if (isToday && end <= nowMs) { cls = 'past'; note = 'минуло'; }
-  else if (isToday && start <= nowMs) { cls = 'current'; note = `зараз · ще ${L.fmtDuration(Math.ceil((end - nowMs) / 60_000))}`; }
+  else if (isToday && start <= nowMs) { cls = 'current'; note = `зараз · ще ${L.fmtDuration(Math.ceil(((until ?? end) - nowMs) / 60_000))}`; }
   else if (isToday) { cls = isNext ? 'soon' : ''; note = L.fmtIn(start, nowMs); }
   return `<li class="${cls}"><span class="slot-dot" aria-hidden="true"></span><div class="slot-time"><b>${L.fmtInterval([s, e])}</b><small>${L.fmtDuration(e - s)}</small></div>${note ? `<span class="slot-note">${note}</span>` : ''}</li>`;
 }
+
+function missingDay(day, iso) {
+  if (day?.text) return esc(day.text);
+  if (state.loading) return 'Завантажую…';
+  return `Немає даних на ${L.fmtDayShort(iso)}.`;
+}
+
+const partialSchedule = (intervals) => intervals.length
+  ? `${intervals.map(L.fmtInterval).join(', ')} за графіком попереднього дня. Далі немає даних.`
+  : 'Немає даних';
 
 function renderDay(nowMs) {
   const today = L.kyivDate(nowMs);
@@ -496,9 +515,9 @@ function renderDay(nowMs) {
 
   const iso = selectedDate(nowMs);
   const day = L.getDay(state.data, iso);
-  if (!hasQueues(day)) {
-    const missing = `Графік на ${L.fmtDay(iso, { capital: false })} ще не опублікували на hoe.com.ua.`;
-    put('#day', `<p class="empty">${!state.data && state.loading ? 'Завантажую…' : esc(day ? day.text : missing)}</p>`);
+  const rows = state.subqueues.map((sq) => ({ sq, ...L.dayIntervals(state.data, iso, sq) }));
+  if (!hasQueues(day) && !rows.some((row) => row.intervals.length)) {
+    put('#day', `<p class="empty">${missingDay(day, iso)}</p>`);
     return;
   }
   if (!state.subqueues.length) {
@@ -507,32 +526,36 @@ function renderDay(nowMs) {
   }
   const isToday = iso === today;
   const nowMin = isToday ? L.kyivMinutes(nowMs) : null;
-  put('#day', state.subqueues.map((sq) => {
-    const intervals = day.queues[sq] ?? [];
+  const legend = rows.some((row) => row.known) ? LEGEND : '';
+  const note = !hasQueues(day) && day?.text ? `<p class="empty">${esc(day.text)}</p>` : '';
+  put('#day', note + rows.map(({ sq, known, intervals }) => {
+    if (!known) return `<div class="queue"><div class="queue-head"><strong>Підчерга ${sq}</strong><span>${partialSchedule(intervals)}</span></div></div>`;
     const summary = intervals.length
       ? `${intervals.length} ${outagesWord(intervals.length)} · ${L.fmtDuration(L.totalMinutes(intervals))}` : 'Відключень немає';
     const next = intervals.findIndex(([s]) => L.kyivTime(iso, s) > nowMs);
+    const until = isToday && intervals.at(-1)?.[1] === 1440 ? L.statusAt(state.data, sq, nowMs).until : null;
     const list = intervals.length
-      ? `<ul class="slots">${intervals.map((i, n) => slot(i, iso, nowMs, isToday, n === next)).join('')}</ul>` : '';
+      ? `<ul class="slots">${intervals.map((i, n) => slot(i, iso, nowMs, isToday, n === next, until)).join('')}</ul>` : '';
     return `<div class="queue"><div class="queue-head"><strong>Підчерга ${sq}</strong><span>${summary}</span></div>${timeline(intervals, nowMin)}${TICKS}${list}</div>`;
-  }).join('') + LEGEND);
+  }).join('') + legend);
 }
 
 function renderAll(nowMs) {
   const iso = selectedDate(nowMs);
   const day = L.getDay(state.data, iso);
   put('#all-date', esc(L.fmtDay(iso)));
-  if (!hasQueues(day)) {
-    put('#all', `<p class="empty">${!state.data && state.loading ? 'Завантажую…' : 'Графіка на цей день поки немає.'}</p>`);
+  const queues = L.SUBQUEUES.map((sq) => ({ sq, ...L.dayIntervals(state.data, iso, sq) }));
+  if (!hasQueues(day) && !queues.some((row) => row.intervals.length)) {
+    put('#all', `<p class="empty">${missingDay(day, iso)}</p>`);
     return;
   }
   const nowMin = iso === L.kyivDate(nowMs) ? L.kyivMinutes(nowMs) : null;
-  const rows = L.SUBQUEUES.filter((sq) => sq in day.queues).map((sq) => {
-    const intervals = day.queues[sq];
-    return `<div class="all-row${state.subqueues.includes(sq) ? ' mine-row' : ''}"><b>${sq}</b><div>${timeline(intervals, nowMin, true)}
-      <small>${intervals.map((i) => `<span>${L.fmtInterval(i)}</span>`).join(', ') || 'без відключень'}</small></div></div>`;
+  const rows = queues.filter((row) => hasQueues(day) || row.intervals.length).map(({ sq, known, intervals }) => {
+    const times = known ? intervals.map((i) => `<span>${L.fmtInterval(i)}</span>`).join(', ') || 'без відключень' : partialSchedule(intervals);
+    return `<div class="all-row${state.subqueues.includes(sq) ? ' mine-row' : ''}"><b>${sq}</b><div>${known ? timeline(intervals, nowMin, true) : ''}
+      <small>${times}</small></div></div>`;
   }).join('');
-  put('#all', `<div class="all-row head"><span></span>${TICKS}</div>${rows}${LEGEND}`);
+  put('#all', hasQueues(day) ? `<div class="all-row head"><span></span>${TICKS}</div>${rows}${LEGEND}` : rows);
 }
 
 // ------------------------------------------------------------ зміни графіка
@@ -571,13 +594,17 @@ function diffBar(before, after) {
   return `<div class="tl slim" aria-hidden="true"><div class="tl-track">${marks}</div></div>`;
 }
 
+function historyChange({ before, after, missing }, kind) {
+  if (missing) return `<p><s>${esc(intervalsText(before))}</s> → немає даних</p>`;
+  if (before == null) return `<p>${kind === 'changed' ? 'Дані з’явилися · ' : ''}${esc(intervalsText(after))}</p>`;
+  return `${diffBar(before, after)}<p><s>${esc(intervalsText(before))}</s> → ${esc(intervalsText(after))}</p><small>${esc(L.deltaText(before, after))}</small>`;
+}
+
 function historyEntry(e, nowMs) {
   const head = `${e.kind === 'new' ? 'Опубліковано' : 'Змінено'} графік на ${onDay(e.date, nowMs)}`;
   const queues = Object.entries(e.queues ?? {});
   const body = queues.length
-    ? queues.map(([sq, { before, after }]) => `<div class="hist-q"><b>${sq}</b><div>${before == null
-      ? `<p>${esc(intervalsText(after))}</p>`
-      : `${diffBar(before, after)}<p><s>${esc(intervalsText(before))}</s> → ${esc(intervalsText(after))}</p><small>${esc(L.deltaText(before, after))}</small>`}</div></div>`).join('')
+    ? queues.map(([sq, change]) => `<div class="hist-q"><b>${sq}</b><div>${historyChange(change, e.kind)}</div></div>`).join('')
     : `<p class="hist-text">${esc(e.text || 'Графік прибрали з сайту.')}</p>`;
   return `<article class="hist"><div class="hist-head"><strong>${esc(head)}</strong><time>${esc(L.ago(e.at, nowMs))}</time></div>${body}</article>`;
 }
@@ -598,7 +625,7 @@ function renderHistory(nowMs) {
     return;
   }
   const shown = state.historyMore ? list : list.slice(0, HISTORY_SHOWN);
-  const legend = shown.some((e) => e.kind === 'changed' && Object.keys(e.queues ?? {}).length)
+  const legend = shown.some((e) => Object.values(e.queues ?? {}).some((q) => q.before != null && !q.missing))
     ? '<div class="legend"><span><i class="out"></i>без світла</span><span><i class="added"></i>додали</span><span><i class="removed"></i>скасували</span></div>' : '';
   const more = list.length > shown.length
     ? `<button type="button" class="btn more" data-action="history-more">Показати ще ${list.length - shown.length}</button>` : '';
@@ -938,12 +965,17 @@ function renderNotify() {
       : '<p class="muted">Цей браузер не підтримує сповіщення.</p>';
   } else if (Notification.permission === 'denied') {
     perm = `<p class="warn">Сповіщення заборонені. Дозвольте їх у налаштуваннях ${isIOS ? 'iPhone: Параметри → Сповіщення → Графік світла' : 'сайту в браузері'}.</p>`;
-  } else if (Notification.permission === 'default') {
-    perm = '<button type="button" class="btn primary" data-action="enable">Увімкнути сповіщення</button>';
+  } else if (state.muted && state.push.status === 'busy') {
+    perm = '<p class="muted">Змінюю підписку…</p>';
+  } else if (state.muted && state.push.status === 'error') {
+    perm = '<p class="warn">Не вдалося відключити підписку на цьому пристрої.</p><button type="button" class="btn small" data-action="push-off">Повторити</button>';
+  } else if (state.muted || Notification.permission === 'default') {
+    perm = (state.push.error ? `<p class="warn">${esc(state.push.error)}</p>` : '')
+      + '<button type="button" class="btn primary" data-action="enable">Увімкнути сповіщення</button>';
   } else if (Push.pushSupported()) {
     const { status, error } = state.push;
     if (status === 'on') {
-      perm = `<div class="perm-row"><div><strong class="ok-dot">Увімкнено</strong><small>Приходять, навіть коли застосунок закрито</small></div>
+      perm = `<div class="perm-row"><div><strong class="ok-dot">Увімкнено</strong><small>${error ? esc(error) : 'Приходять, навіть коли застосунок закрито'}</small></div>
         <div class="row-btns"><button type="button" class="btn small" data-action="test">Перевірити</button>
         <button type="button" class="btn small ghost" data-action="push-off">Вимкнути</button></div></div>`;
     } else if (status === 'busy' || status === 'unknown') {
@@ -953,7 +985,7 @@ function renderNotify() {
         <button type="button" class="btn primary" data-action="push-on">Увімкнути сповіщення</button>`;
     }
   } else {
-    perm = '<div class="perm-row"><div><strong class="ok-dot">Увімкнено</strong><small>Поки застосунок відкритий або згорнутий</small></div><button type="button" class="btn small" data-action="test">Перевірити</button></div>';
+    perm = '<div class="perm-row"><div><strong class="ok-dot">Увімкнено</strong><small>Поки застосунок відкритий або згорнутий</small></div><div class="row-btns"><button type="button" class="btn small" data-action="test">Перевірити</button><button type="button" class="btn small ghost" data-action="push-off">Вимкнути</button></div></div>';
   }
   put('#perm', perm);
   put('#leads', LEAD_OPTIONS.map((n) =>
@@ -965,7 +997,9 @@ function renderNotify() {
   const hint = Push.pushSupported() || (Push.pushConfigured && isIOS && !isInstalled())
     ? `Сервер стежить за графіком і надсилає попередження сам, тож застосунок можна закривати.${bot}`
     : `Сповіщення приходять, поки застосунок відкритий або згорнутий. Якщо його закрити, вони не надійдуть: тоді нагадає лише календар нижче.${bot}`;
-  put('#notify-hint', hint);
+  put('#notify-hint', state.muted
+    ? (state.push.sub ? 'Локальні нагадування вимкнено.' : 'Сповіщення застосунку на цьому пристрої вимкнено. Налаштування збережено.')
+    : hint);
 }
 
 function renderCalendar() {
@@ -1280,6 +1314,8 @@ function render() {
   renderAddressResult(); // кнопки «Обрати» залежать від уже обраних підчерг
 }
 
+const transit = createTransport({ server: SERVER_URL, store, esc, toast });
+
 function showView(view) {
   state.view = VIEWS.includes(view) ? view : 'power';
   for (const el of document.querySelectorAll('main > .view')) el.hidden = el.dataset.view !== state.view;
@@ -1288,6 +1324,7 @@ function showView(view) {
     else a.removeAttribute('aria-current');
   }
   document.body.dataset.page = state.view; // не data-view: інакше рядок вище сховав би й саму сторінку
+  transit.setVisible(state.view === 'transport');
   render();
   syncThemeColor();
   if (state.view === 'news') {
@@ -1328,6 +1365,7 @@ async function notify(title, body, tag) {
   const options = { body, tag, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', lang: 'uk' };
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
+    if (!canNotify()) return;
     if (reg) await reg.showNotification(title, options);
     else new Notification(title, options);
   } catch (err) {
@@ -1359,7 +1397,7 @@ function checkScheduleChanges() {
     const title = `${c.kind === 'new' ? 'Опубліковано' : 'Змінено'} графік на ${L.dayWord(c.date)}`;
     toast(title);
     // Якщо працюють push-сповіщення, про зміни повідомляє сервер
-    if (state.notifyChanges && !pushActive()) notify(title, L.describeDay(L.getDay(state.data, c.date), c.subqueues), `schedule:${c.date}`);
+    if (state.notifyChanges && !pushActive()) notify(title, L.describeDay(L.getDay(state.data, c.date), c.subqueues, state.data), `schedule:${c.date}`);
   }
 }
 
@@ -1378,9 +1416,57 @@ function checkReminders(nowMs) {
 // Налаштування сповіщень зберігаються й на сервері: передаємо їх після кожної зміни
 let syncTimer;
 function syncPush() {
-  if (!pushActive() || !state.push.sub) return;
+  if (state.muted || !pushActive() || !state.push.sub) return;
   clearTimeout(syncTimer);
-  syncTimer = setTimeout(() => Push.sync(state.push.sub, prefs()).catch((err) => console.warn('Push: налаштування не збережено', err)), 700);
+  syncTimer = setTimeout(() => savePushPrefs(state.push.sub), 700);
+}
+
+async function savePushPrefs(sub) {
+  if (!sub || state.muted) return;
+  let error = '';
+  try {
+    await Push.sync(sub, prefs());
+  } catch {
+    // Телефон і далі має підписку, тож залишаємо доступною кнопку відписки.
+    error = 'Сервер не підтвердив налаштування. Перевірте з’єднання.';
+  }
+  if (state.push.sub === sub && !state.muted) {
+    state.push.error = error;
+    renderNotify();
+  }
+}
+
+// Відписка від push не скасовує дозвіл браузера. Зберігаємо вибір і для локальних нагадувань.
+function setMuted(value) {
+  state.muted = value;
+  store.set('gpv.muted', value);
+  clearTimeout(syncTimer);
+}
+
+// Повернення до другої вкладки не має відновлювати вимкнену підписку.
+window.addEventListener('storage', (event) => {
+  if (event.key !== 'gpv.muted') return;
+  clearTimeout(syncTimer);
+  state.muted = event.newValue === 'true';
+  state.push = { status: state.muted ? 'off' : 'unknown', sub: null, error: '' };
+  if (!state.muted) initPush();
+  renderNotify();
+  renderNudge();
+});
+
+async function disableNotifications(sub = state.push.sub, silent = false) {
+  setMuted(true);
+  state.push = { status: 'busy', sub, error: '' };
+  renderNotify();
+  renderNudge();
+  try {
+    await Push.unsubscribe(sub);
+    state.push = { status: 'off', sub: null, error: '' };
+    if (!silent) toast('Сповіщення вимкнено');
+  } catch (err) {
+    state.push = { status: 'error', sub, error: String(err?.message ?? err) };
+  }
+  renderNotify();
 }
 
 async function enablePush() {
@@ -1388,11 +1474,12 @@ async function enablePush() {
   renderNotify();
   try {
     const sub = await Push.subscribe(prefs());
+    setMuted(false);
     state.push = { status: 'on', sub, error: '' };
     toast('Сповіщення увімкнено');
   } catch (err) {
     console.warn('Push не підключено', err);
-    state.push = { status: 'error', sub: null, error: String(err?.message ?? err) };
+    state.push = { status: state.muted ? 'off' : 'error', sub: null, error: String(err?.message ?? err) };
   }
   renderNotify();
   renderNudge();
@@ -1402,11 +1489,15 @@ async function initPush() {
   if (!Push.pushSupported() || Notification.permission !== 'granted') return;
   try {
     const sub = await Push.getSubscription();
+    if (state.muted) {
+      if (sub) await disableNotifications(sub, true);
+      return;
+    }
     // Без підписки показуємо кнопку: iPhone дозволяє підписатися лише після натискання
     state.push = { status: sub ? 'on' : 'off', sub, error: '' };
     renderNotify();
     renderNudge();
-    if (sub) await Push.sync(sub, prefs()); // на випадок, якщо сервер забув підписку
+    if (sub) await savePushPrefs(sub);
   } catch (err) {
     console.warn('Push: не вдалося перевірити підписку', err);
     state.push = { status: 'off', sub: null, error: '' };
@@ -1550,16 +1641,14 @@ document.addEventListener('click', async (e) => {
     const result = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
     if (result === 'granted' && Push.pushSupported()) await enablePush();
     else if (result === 'granted') {
+      setMuted(false);
       notify('Сповіщення увімкнено', 'Попереджатиму про відключення вашої підчерги.', 'test');
       checkReminders(Date.now());
     }
     renderNotify();
     renderNudge();
   } else if (t.dataset.action === 'push-off') {
-    await Push.unsubscribe(state.push.sub).catch(() => {});
-    state.push = { status: 'off', sub: null, error: '' };
-    renderNotify();
-    toast('Сповіщення вимкнено');
+    await disableNotifications();
   } else if (t.dataset.action === 'test') {
     if (pushActive()) {
       try {
@@ -1579,6 +1668,7 @@ document.addEventListener('click', async (e) => {
     renderNews(Date.now());
   } else if (t.id === 'refresh') {
     if (state.view === 'news') refreshNews(true);
+    else if (state.view === 'transport') transit.refresh();
     else if (state.view === 'weather') maybeLoadWeather(Date.now(), true);
     else load({ manual: true });
   } else if (t.id === 'install' && state.installPrompt) {
@@ -1639,6 +1729,7 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('online', () => {
   load();
+  if (pushActive() && state.push.error) syncPush();
   if (state.view === 'news') refreshNews();
   wx.triedAt = {}; // інтернет зʼявився: можна пробувати одразу
   maybeLoadWeather();

@@ -14,8 +14,10 @@
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preload" href="fonts/onest-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=11">
-  <script type="module" src="app.js?v=11"></script>
+  <link rel="stylesheet" href="vendor/leaflet-1.9.4/leaflet.css">
+  <link rel="stylesheet" href="style.css?v=13">
+  <link rel="stylesheet" href="transport.css?v=13">
+  <script type="module" src="app.js?v=13"></script>
 </head>
 <body>
   <header class="appbar">
@@ -113,6 +115,59 @@
       <p id="wx-foot" class="wx-foot"></p>
     </section>
 
+    <!-- ============ Транспорт ============ -->
+    <section id="view-transport" class="view transport" data-view="transport" aria-labelledby="tr-title" hidden>
+      <div class="view-head">
+        <div>
+          <h1 id="tr-title">Транспорт</h1>
+          <p class="muted small">Хмельницький</p>
+        </div>
+        <button type="button" class="btn tr-near" id="tr-near" title="Знайти найближчі зупинки">
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/><circle cx="12" cy="12" r="2"/></svg>
+          Поруч
+        </button>
+      </div>
+      <div class="tr-layout">
+        <div class="tr-main">
+          <select id="tr-direction" aria-label="Маршрут і напрямок">
+            <option value="">Усі маршрути</option>
+          </select>
+          <p class="muted small" id="tr-path" role="status"></p>
+          <div class="tr-map-wrap">
+            <div id="tr-map" aria-label="Карта міського транспорту"></div>
+            <button type="button" class="tr-reset" id="tr-reset" hidden></button>
+          </div>
+          <div class="tr-legend">
+            <span><i></i>Автобус</span><span><i></i>Тролейбус</span>
+            <span class="tr-key"><i></i>Група</span>
+            <button type="button" id="tr-center">Усе місто</button>
+          </div>
+          <p class="tr-status" id="tr-status" role="status">Отримую GPS-дані…</p>
+          <p class="warn small" id="tr-map-error" role="status"></p>
+          <p class="muted small tr-source">Натисніть зупинку, щоб побачити час за
+            <a href="https://khm.rozklad.in.ua/" target="_blank" rel="noopener">розкладом</a>.
+            GPS частини машин —
+            <a href="https://city.dozor.tech/ua/khmelnyckyi/city" target="_blank" rel="noopener">DozoR</a> /
+            <a href="https://mycity.khm.gov.ua/OpenData/GetDataFromDozor" target="_blank" rel="noopener">My City</a>.
+            <a href="https://data.gov.ua/dataset/afd15354-1255-4117-a0a3-0dc0a3f14dd7/resource/a99ec2f3-a2cc-45b3-bc69-dfc87c7eccde" target="_blank" rel="noopener">Зупинки міста</a> ·
+            <a href="https://www.eway.in.ua/ua/cities/khmelnytskyi/routes" target="_blank" rel="noopener">EasyWay ↗</a></p>
+        </div>
+        <div class="card tr-panel">
+          <div class="tr-options">
+            <div class="segmented wide" role="group" aria-label="Що показати">
+              <button type="button" data-tr-view="routes" aria-pressed="true">Маршрути</button>
+              <button type="button" data-tr-view="stops" aria-pressed="false">Зупинки</button>
+            </div>
+            <button type="button" id="tr-favs" class="icon-btn" aria-label="Тільки обране" aria-pressed="false" title="Тільки обране">★</button>
+          </div>
+          <input id="tr-search" class="addr-input" type="search" placeholder="Номер або назва маршруту" aria-label="Пошук транспорту" autocomplete="off">
+          <p id="tr-note" class="muted small" role="status"></p>
+          <div id="tr-list"></div>
+          <button type="button" id="tr-more" class="btn more" hidden>Показати ще</button>
+        </div>
+      </div>
+    </section>
+
     <!-- ============ Налаштування ============ -->
     <section id="view-settings" class="view settings" data-view="settings" aria-labelledby="settings-title" hidden>
       <div class="view-head"><h1 id="settings-title">Налаштування</h1></div>
@@ -201,6 +256,10 @@
     <a href="#weather" data-nav="weather">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 4.5v1.2M3.7 9.3h1.2M5.1 5.9l.9.9M12.1 6.8l.8-.9"/><path d="M5.6 11.6a3.2 3.2 0 1 1 5.9-2.5"/><path d="M8.5 19.5h9a3.5 3.5 0 0 0 .4-7 4.6 4.6 0 0 0-8.9 1.1A3 3 0 0 0 8.5 19.5z"/></svg>
       <span>Погода</span>
+    </a>
+    <a href="#transport" data-nav="transport">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="16" rx="4"/><path d="M4 7h16M4 13h16M7 19v2m10-2v2M8 16h.4m7.2 0h.4"/></svg>
+      <span>Транспорт</span>
     </a>
     <a href="#settings" data-nav="settings">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg>
