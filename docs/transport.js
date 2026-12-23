@@ -265,8 +265,10 @@ export function createTransport({ server, store, esc, toast }) {
     const html = rows.map(({ direction: d, stop, wait, at, tomorrow }) => {
       const duration = wait < 60 ? `${wait} хв` : `${Math.floor(wait / 60)} год ${wait % 60} хв`;
       const time = tomorrow ? 'Завтра' : wait === 0 ? 'Зараз' : duration;
-      return `<div class="tr-arrival"><b class="tr-badge tr-${d.type}" aria-label="${esc(label(d))}">${esc(d.route)}</b>
-        <span><a target="_blank" rel="noopener" href="https://khm.rozklad.in.ua/home/schedule/${Number(d.id)}/${Number(stop.id)}">${esc(stopName(d.stops, d.stops.length - 1))}</a>
+      const destination = esc(stopName(d.stops, d.stops.length - 1));
+      return `<div class="tr-arrival"><button type="button" class="tr-badge tr-${d.type}" data-direction="${Number(d.id)}"
+          aria-label="Показати на карті · ${esc(label(d))} → ${destination}">${esc(d.route)}</button>
+        <span><a target="_blank" rel="noopener" href="https://khm.rozklad.in.ua/home/schedule/${Number(d.id)}/${Number(stop.id)}">${destination}</a>
         <small>${typeName[d.type]} · ${kyivHM(at)}</small></span><strong>${time}</strong></div>`;
     }).join('');
     const oldScroll = boardPopup.getElement()?.querySelector('.leaflet-popup-content')?.scrollTop || 0;
@@ -280,6 +282,10 @@ export function createTransport({ server, store, esc, toast }) {
     boardPopup = leaflet.popup({ maxHeight: Math.min(map.getSize().y - 95, 300), offset: [0, -5] }).setLatLng(point(stop));
     updateBoard();
     boardPopup.openOn(map);
+    boardPopup.getElement().addEventListener('click', event => {
+      const button = event.target.closest('button[data-direction]');
+      if (button) chooseById(button.dataset.direction);
+    });
   }
 
   function clearPath() {
@@ -316,13 +322,14 @@ export function createTransport({ server, store, esc, toast }) {
     drawPath(true);
     render();
   }
-  select.onchange = () => {
-    const match = directions.find(d => String(d.id) === select.value);
+  function chooseById(id) {
+    const match = directions.find(d => String(d.id) === id);
     if (!match) { center(); return; }
     if (onlyFavs) filterFavs(false);
     search.value = '';
     choose(match);
-  };
+  }
+  select.onchange = () => chooseById(select.value);
 
   function center() {
     selected = '';
@@ -372,7 +379,7 @@ export function createTransport({ server, store, esc, toast }) {
     if (!map) { toast('Карта ще не готова'); return; }
     map.closePopup();
     if (mode === 'stops') {
-      map.setView(point(r), 16);
+      map.setView(point(r), 16, { animate: false });
       showBoard(r);
     } else {
       selected = r.id === selected ? '' : r.id;

@@ -8,8 +8,9 @@
 #tr-path:not(:empty) { margin: 0 2px 10px; }
 .tr-board { width: min(245px, 60vw); }
 .tr-board small { display: block; color: #535e75; }
-.tr-arrival { display: flex; align-items: center; gap: 7px; border-top: 1px solid #dee4ef; padding: 7px 0; }
-.tr-arrival .tr-badge { width: 35px; height: 28px; font-size: .82rem; }
+.tr-arrival { display: flex; align-items: center; gap: 7px; border-top: 1px solid #dee4ef; padding: 3px 0; }
+.tr-arrival .tr-badge { width: 44px; height: 44px; padding: 0; border: 0; font-size: .875rem; cursor: pointer; }
+.tr-arrival .tr-badge:active { transform: scale(.94); }
 .tr-arrival span { flex: 1; font-size: .8rem; line-height: 1.25; }
 .tr-arrival strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .transport .view-head { align-items: center; padding-bottom: 14px; }

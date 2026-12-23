@@ -100,6 +100,10 @@ def check(browser, base):
     page.locator(".tr-open").click()
     assert page.locator(".tr-board > b").inner_text() == "Площа"
     assert page.locator(".tr-arrival strong").inner_text() == "5 хв"
+    page.locator(".tr-arrival button.tr-badge").click()
+    assert page.locator("#tr-direction").input_value() == "1"
+    page.locator(".tr-board").wait_for(state="detached")
+    assert "Пунктир" in page.locator("#tr-path").inner_text()
     assert not errors, errors
     print("ok  Карта, фільтр обраного, вибір маршруту та зупинки")
     context.close()
