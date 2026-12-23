@@ -26,9 +26,9 @@
 // ШІ — Workers AI (привʼязка AI), безкоштовний ліміт; APP_ORIGIN — адреса застосунку, якому дозволено просити зведення.
 // Ключі VAPID: VAPID_PUBLIC_KEY (змінна у wrangler.toml) і VAPID_PRIVATE_JWK (секрет: npx wrangler secret put).
 
-import * as L from '../../docs/logic.js?v=14';
-import { parseSchedule } from '../../docs/parser.js?v=14';
-import { PROXY_HOSTS } from '../../docs/sources.js?v=14';
+import * as L from '../../docs/logic.js?v=15';
+import { parseSchedule } from '../../docs/parser.js?v=15';
+import { PROXY_HOSTS } from '../../docs/sources.js?v=15';
 import { sendPush } from './webpush.js';
 import { allowedOrigin, makeDigest, recapMessage, recapTick } from './digest.js';
 import { pushState } from './push-state.js';

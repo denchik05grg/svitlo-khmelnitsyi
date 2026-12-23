@@ -1,6 +1,6 @@
 // На міській карті DozoR є посилання «Дані». My City публікує резервну таблицю.
 // Зупинки — окремий набір громади, без привʼязки до маршрутів і прогнозу прибуття.
-import { kyivTime } from '../../docs/logic.js?v=14';
+import { kyivTime } from '../../docs/logic.js?v=15';
 
 const DOZOR_URL = 'https://city.dozor.tech/khmelnyckyi/devices.json';
 const MYCITY_URL = 'https://mycity.khm.gov.ua/OpenData/GetDataFromDozor';
@@ -36,6 +36,8 @@ function vehicle(route, rawName, code, stamp, x, y, velocity) {
   return { route, name, type, lat, lon, speed, time };
 }
 
+// Зіставляємо два сусідні заміри тільки на сервері.
+const devices = new WeakMap();
 export function parseDozor(text) {
   const rows = JSON.parse(text);
   if (!Array.isArray(rows)) throw new Error('Невідомий формат DozoR');
@@ -44,7 +46,10 @@ export function parseDozor(text) {
     if (!v || typeof v.route_long_name !== 'string' || typeof v.time !== 'string') continue;
     const item = vehicle(String(v.route_short_name ?? '').trim(), clean(v.route_long_name),
       String(v.route_type), v.time, v.longitude, v.latitude, v.speed ?? '');
-    if (item) vehicles.push(item);
+    if (item) {
+      if (v.imei || v.gov_number) devices.set(item, String(v.imei || v.gov_number));
+      vehicles.push(item);
+    }
   }
   if (rows.length && !vehicles.length) throw new Error('Не вдалося розібрати GPS DozoR');
   return vehicles;
@@ -65,7 +70,11 @@ export function parseVehicles(html) {
     if (fields.length !== 11) continue;
     const [route, rawName, code, stamp, x, y, , velocity] = fields.slice(3).map((m) => cell(m[1]));
     const item = vehicle(route, rawName, code, stamp, x, y, velocity);
-    if (item) vehicles.push(item);
+    if (item) {
+      const device = cell(fields[0][1]) || cell(fields[1][1]);
+      if (device) devices.set(item, device);
+      vehicles.push(item);
+    }
   }
   if (body.trim() && !vehicles.length) throw new Error('Не вдалося розібрати координати');
   return vehicles;
@@ -102,7 +111,17 @@ export function parseStops(text) {
 }
 
 async function download(url, timeout = 10_000) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(timeout), redirect: 'error' });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    const res = await fetch(url, { signal: controller.signal, redirect: 'manual',
+      headers: { 'User-Agent': 'Svitlo-Khmelnytskyi/1.0 (public transit map)' } });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return await readBody(res);
+  } finally { clearTimeout(timer); }
+}
+
+async function readBody(res) {
   if (!res.ok || !res.body || Number(res.headers.get('content-length')) > MAX_BYTES) throw new Error('Джерело недоступне');
   const decoder = new TextDecoder('utf-8', { fatal: true });
   let size = 0, text = '';
@@ -126,11 +145,36 @@ async function loadVehicles() {
       const latest = vehicles.reduce((t, v) => Math.max(t, v.time), 0);
       if (!best || latest > best.latest) best = { source, vehicles, latest };
       if (latest > now - 5 * MIN) break;
-    } catch { /* наступне джерело */ }
+    } catch { /* Перевіримо резервне джерело. */ }
   }
   if (!best) throw new Error('GPS недоступний');
   const at = Date.now();
   return { at, source: best.source, vehicles: best.vehicles.filter((v) => at - v.time < 10 * MIN) };
+}
+
+// Короткочасний ключ у внутрішньому кеші. Браузер отримує лише попередню точку.
+async function attachPrevious(data, cache, key) {
+  if (!data.vehicles.length) return;
+  const old = await (await cache.match(key))?.json();
+  const secret = old?.secret ?? crypto.randomUUID();
+  const enc = new TextEncoder();
+  const signing = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const fixes = {};
+  await Promise.all(data.vehicles.map(async v => {
+    const device = devices.get(v);
+    if (!device) return;
+    const raw = enc.encode(JSON.stringify([data.source, device, v.type, v.route]));
+    const id = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.sign('HMAC', signing, raw))));
+    const last = old?.fixes[id];
+    const point = { lat: v.lat, lon: v.lon, time: v.time };
+    const previous = last?.time === v.time ? last.from : last;
+    if (previous && v.time > previous.time && v.time - previous.time <= 180000) {
+      const { lat, lon, time } = previous;
+      point.from = v.from = { lat, lon, time };
+    }
+    fixes[id] = point;
+  }));
+  await cache.put(key, Response.json({ secret, fixes }, { headers: { 'cache-control': 'max-age=180' } }));
 }
 
 // Один кеш на кожне джерело в дата-центрі Cloudflare. Параметри запиту не змінюють джерело чи ключ кешу.
@@ -147,7 +191,10 @@ export async function transport(request, ctx) {
     if (stops) {
       const rows = parseStops(await download(STOPS_URL));
       data = { at: Date.now(), stops: rows };
-    } else data = await loadVehicles();
+    } else {
+      data = await loadVehicles();
+      if (cache) await attachPrevious(data, cache, origin + '/internal/positions').catch(() => {});
+    }
   } catch {
     status = 503;
     ttl = 15;

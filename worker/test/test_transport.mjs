@@ -81,6 +81,11 @@ try {
   assert.deepEqual(await (await get('/transport?t=2')).json(), result);
   assert.deepEqual((await (await get('/transport/stops?refresh=1')).json()).stops, parseStops(csv));
   assert.equal(requests.length, 2);
+  store.delete('https://svitlo.example/transport');
+  globalThis.fetch = async () => Response.json([{ ...dozor, time: '2026-12-23 13:40:00', longitude: 27.011 }]);
+  const next = await (await get('/transport')).json();
+  assert.deepEqual(next.vehicles[0].from, { lat: 49.42, lon: 27.01, time: result.vehicles[0].time });
+  assert.doesNotMatch(JSON.stringify(next), /device|plate|imei|secret/);
   assert.equal(requests[0], 'https://city.dozor.tech/khmelnyckyi/devices.json');
   assert.match(requests[1], /^https:\/\/data\.gov\.ua\/dataset\/.+\/download\/stops\.csv$/);
   console.log('ok  Транспорт: CORS і два окремі кеші, незалежно від параметрів запиту');

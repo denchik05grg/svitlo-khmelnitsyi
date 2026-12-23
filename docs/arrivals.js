@@ -1,4 +1,4 @@
-import { addDays, kyivDate, kyivTime } from './logic.js?v=14';
+import { addDays, kyivDate, kyivTime } from './logic.js?v=15';
 
 // Ідентифікатори розкладу й міського реєстру різні. Платформи поруч
 // об'єднуємо для табло, явно вказуючи кінцеву кожного рейсу.

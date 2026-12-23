@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { groupPins, recentVehicles, routesOf } from '../docs/transport.js';
 import { arrivals, linkStops } from '../docs/arrivals.js';
+import { traffic, movement, position } from '../docs/motion.js';
+import { journeys, walkNetwork } from '../docs/journey.js';
+import { lookupHome, sameStreet } from '../docs/city.js';
+import { homeStatus } from '../docs/power-map.js';
 
 const now = Date.parse('2026-12-23T12:00:00Z');
 const bus = { lat: 49.42, lon: 27, time: now, type: 'bus', route: '15', name: 'Парк – Центр' };
@@ -71,3 +75,48 @@ for (const d of directions) {
   }
 }
 console.log('ok  Для всіх напрямків є лінії, розраховані шляхи без прямих стрибків між зупинками');
+
+const lines=shapes.directions, path=lines[120].lines[0];
+const fix={...bus,route:'27',lat:path[12][0],lon:path[12][1],time:now,
+  from:{lat:path[3][0],lon:path[3][1],time:now-30000},speed:20};
+const mockStore={get:()=>({}),set:()=>{}};
+const live=traffic([fix],directions,lines,now,mockStore);
+const motion=live.tracks.get(fix);
+assert.equal(motion.d.id,120);
+assert.equal(motion.next,1);
+assert.deepEqual(position(motion.line,0),motion.line[0]);
+assert.ok(live.forecast(motion.d,2,now)>now);
+assert.equal(live.forecast(motion.d,0,now),null);
+assert.equal(live.forecast(motion.d,2,now+125000),null);
+assert.equal(movement({...fix,from:null},directions,lines,now),null);
+assert.equal(movement({...fix,lat:49.39},directions,lines,now),null);
+console.log('ok  GPS №27, відсікання пройдених зупинок, старих та неповних координат');
+
+const network=walkNetwork(JSON.parse(readFileSync(new URL('../docs/data/city-walk.json',import.meta.url))));
+const stations=data('stops').stops;
+function plan(a,b,mode) {
+  return journeys({network,directions,shapes:lines,now:Date.parse('2026-12-24T06:15:00Z'),
+    from:stations.find(x=>x.name.includes(a)),to:stations.find(x=>x.name.includes(b)),mode});
+}
+for (const mode of ['fast','direct','walk','trolley']) {
+  const options=plan('Озерна (','Залізничний вокзал',mode);
+  assert.ok(options.length);
+  if(mode==='direct')assert.ok(options.every(p=>p.legs.length===1));
+  if(mode==='trolley')assert.ok(options.every(p=>p.legs.every(l=>l.route.d.type==='trolleybus')));
+  if(mode==='walk')assert.ok(options.every(p=>p.walk>=options[0].walk));
+  assert.ok(options.every(p=>p.legs.every(l=>l.line.length>1 && l.arrive>l.trip.at)));
+}
+const transfer=plan('Північна','Ружична','fast').find(p=>p.legs.length===2);
+assert.ok(transfer && transfer.legs[1].trip.at>=transfer.legs[0].arrive+120000);
+console.log('ok  Чотири режими А → Б, пішохідні шляхи та час на пересадку');
+
+assert.ok(sameStreet('вулиця Панаса Мирного','вул. Мирного П.'));
+assert.ok(!sameStreet('вулиця Панаса Мирного','пров. Мирного П.'));
+const house={street:'вулиця Панаса Мирного',house:'18'};
+assert.deepEqual(await lookupHome(house,async()=>[{name:'вул. Мирного П.'},{name:'вул. Мирного П.'}]),[]);
+const schedule={days:[{date:'2026-12-23',queues:{'1.1':[[855,920]]}}]};
+assert.equal(homeStatus(schedule,'1.1',now).kind,'soon');
+assert.equal(homeStatus(schedule,'1.1',now+16*60000).kind,'off');
+assert.equal(homeStatus(schedule,'1.1',now+90*60000).kind,'on');
+assert.equal(homeStatus(schedule,'1.2',now).kind,'unknown');
+console.log('ok  Перевірка вулиць і чотирьох станів будинку за київським часом');

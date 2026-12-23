@@ -5,9 +5,9 @@
 //     підсумок і хвилиною пізніше надсилає push тим, хто його ввімкнув. GET /recap віддає останній підсумок.
 // Модель Gemma 4 обрано на справжніх новинах: найкраща українська й нічого не вигадувала (грудень 2026).
 
-import * as L from '../../docs/logic.js?v=14';
-import { AD, FOOTER, isShopping, SHOPPING_GROUPS, sourceUrl } from '../../docs/news.js?v=14';
-import { NEWS_GROUPS, SOURCES } from '../../docs/sources.js?v=14';
+import * as L from '../../docs/logic.js?v=15';
+import { AD, FOOTER, isShopping, SHOPPING_GROUPS, sourceUrl } from '../../docs/news.js?v=15';
+import { NEWS_GROUPS, SOURCES } from '../../docs/sources.js?v=15';
 
 export const MODEL = '@cf/google/gemma-4-26b-a4b-it';
 export const PERIODS = { '1h': 'за останню годину', '3h': 'за останні 3 години', today: 'за сьогодні' };

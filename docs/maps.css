@@ -1,0 +1,63 @@
+.map-launch { width:100%; justify-content:center; margin:10px 0; background:var(--surface); color:var(--link); box-shadow:var(--shadow); }
+.map-dialog {
+  margin:auto; width:min(700px,96vw); max-width:96vw; max-height:94dvh; padding:14px;
+  color:var(--ink); background:var(--surface); border:none; border-radius:24px;
+  overscroll-behavior:contain; box-shadow:0 12px 65px #10255355;
+}
+.map-dialog::backdrop { background:#10193388; }
+body:has(.map-dialog[open]) { overflow:hidden; }
+.map-top { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+.map-top h2 { font-size:1.2rem; }
+.map-dialog button,.trip-row button,.map-options button {
+  border:0; background:transparent; color:var(--link); min-height:40px; font-size:.87rem; font-weight:600;
+}
+#map-close { width:42px; color:var(--ink); font-size:1.7rem; }
+.map-field { position:relative; }
+.map-options:not(:empty) {
+  position:absolute; z-index:5; top:100%; left:0; right:0; display:grid; margin-top:4px; max-height:225px;
+  padding:6px; overflow-y:auto; background:var(--surface); box-shadow:0 6px 22px #13245030; border:1px solid var(--line); border-radius:14px;
+}
+.map-options button { text-align:left; padding:8px; color:var(--ink); }
+.map-options button:hover,.map-options button:focus { background:var(--surface-2); }
+.map-options small { color:var(--muted); }
+#map-favorites { display:flex; gap:6px; overflow:auto; }
+#map-favorites button,#house-save { white-space:nowrap; }
+.map-clock { display:flex; align-items:center; gap:7px; margin-block:6px; font-size:.875rem; }
+.map-clock select,#trip-mode,.trip-row button { min-height:40px; background:var(--surface-2); color:var(--ink); border:1px solid var(--line); border-radius:12px; font:inherit; padding:0 6px; }
+#map-minute { width:0; min-width:28px; flex:1; accent-color:var(--link); }
+#map-hour { font-weight:700; font-variant-numeric:tabular-nums; }
+#buildings { height:clamp(210px,41svh,450px); isolation:isolate; border-radius:16px; color-scheme:light; }
+.map-key { display:flex; flex-wrap:wrap; gap:6px 12px; padding:10px 0 5px; font-size:.8rem; }
+.map-key span::before { display:inline-block; content:''; width:9px; height:9px; border-radius:50%; background:#078258; margin-right:4px; }
+.map-key span:nth-child(2)::before { background:#c63a44; }
+.map-key span:nth-child(3)::before { background:#f3a900; }
+.map-key span:last-child::before { background:#788599; }
+#map-house { margin-top:8px; font-size:.92rem; line-height:1.55; padding:8px 10px; border-radius:14px; background:var(--surface-2); }
+#trip-toggle,#trip { order:-2; margin:0 0 10px; }
+#trip-toggle[aria-expanded=true] { color:var(--ink); }
+#trip,#trip-results { padding:12px; min-width:0; }
+.trip-row,.trip-tools { display:flex; gap:5px; align-items:center; font-size:.85rem; }
+.trip-row { margin-bottom:8px; }
+.trip-row input { flex:1; min-width:0; margin:0; font-size:16px; }
+.trip-row b { min-width:14px; text-align:center; color:var(--link); }
+.trip-row button { color:var(--link); font-weight:650; }
+#trip-mode { min-width:0; flex:1; }
+#trip-note:not(:empty) { margin-top:8px; }
+#tr-map.trip-picking { cursor:crosshair; }
+.planning :is(.tr-picker,.tr-panel,.tr-legend,.tr-status,.tr-source) { display:none; }
+.trip-pin { border-radius:50%; background:#172e77; color:white; text-align:center; line-height:24px; font-weight:800; border:2px solid white; box-shadow:0 1px 5px #1237; }
+.trip-choices { display:flex; gap:6px; overflow:auto; }
+.trip-choices button { flex:1; min-width:85px; padding:8px 3px; border:1px solid var(--line); background:var(--surface-2); border-radius:12px; font-size:.76rem; line-height:1.55; }
+.trip-choices button[aria-pressed=true] { border:2px solid var(--link); color:var(--link); }
+.trip-steps { font-size:.875rem; line-height:1.45; }
+.trip-steps p { margin:8px 0; }
+.trip-steps b { display:block; border-left:3px solid var(--link); padding-left:8px; }
+@media(min-width:800px) {
+  #trip-results { grid-column:2; }
+  .planning #tr-map { height:clamp(300px,47svh,600px); }
+  .planning .tr-main { position:static; }
+}
+@media(max-width:799px) {
+  #trip-results { order:-1; margin-top:10px; }
+  .planning #tr-map { height:clamp(270px,40svh,500px); }
+}

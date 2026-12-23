@@ -15,9 +15,10 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preload" href="fonts/onest-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="vendor/leaflet-1.9.4/leaflet.css">
-  <link rel="stylesheet" href="style.css?v=14">
-  <link rel="stylesheet" href="transport.css?v=14">
-  <script type="module" src="app.js?v=14"></script>
+  <link rel="stylesheet" href="style.css?v=15">
+  <link rel="stylesheet" href="transport.css?v=15">
+  <link rel="stylesheet" href="maps.css?v=15">
+  <script type="module" src="app.js?v=15"></script>
 </head>
 <body>
   <header class="appbar">
@@ -47,6 +48,7 @@
         </section>
         <p id="live" class="sr-only" aria-live="polite"></p>
         <div id="nudge"></div>
+        <button type="button" class="btn map-launch" id="power-map-open">Карта відключень</button>
       </div>
 
       <div class="power-side">
@@ -129,6 +131,18 @@
       </div>
       <div class="tr-layout">
         <div class="tr-main">
+          <button class="btn map-launch" type="button" id="trip-toggle" aria-controls="trip" aria-expanded="false">А → Б　Куди їдемо?</button>
+          <section id="trip" class="card" hidden>
+            <div class="trip-inputs"></div>
+            <div class="trip-tools">
+              <select id="trip-mode" aria-label="Варіанти маршруту">
+                <option value="fast">Найшвидше</option><option value="direct">Без пересадок</option>
+                <option value="walk">Менше пішки</option><option value="trolley">Тролейбуси</option>
+              </select>
+              <button type="button" id="trip-go" class="btn">Знайти</button>
+            </div>
+            <p class="muted small" id="trip-note" role="status"></p>
+          </section>
           <div class="tr-picker">
             <select id="tr-direction" aria-label="Маршрут і напрямок">
               <option value="">Усі маршрути</option>
@@ -159,6 +173,7 @@
             <a href="https://khmtrans.pp.ua/" target="_blank" rel="noopener">Транспорт Хмельницького</a> ·
             <a href="https://www.eway.in.ua/ua/cities/khmelnytskyi/routes" target="_blank" rel="noopener">EasyWay ↗</a></p>
         </div>
+        <section id="trip-results" class="card" aria-label="Варіанти поїздки" hidden></section>
         <section class="card tr-itinerary" id="tr-itinerary" aria-labelledby="tr-itinerary-title" hidden>
           <div class="tr-itinerary-head">
             <h2 id="tr-itinerary-title">Зупинки</h2>
@@ -257,6 +272,22 @@
       </footer>
     </section>
   </main>
+  <dialog id="power-map" class="map-dialog" aria-labelledby="map-heading">
+    <div class="map-top"><h2 id="map-heading">Карта відключень</h2><button type="button" id="map-close" aria-label="Закрити">×</button></div>
+    <div class="map-field">
+      <input type="search" class="addr-input" id="map-query" placeholder="Вулиця й номер у Хмельницькому" aria-label="Пошук будинку" autocomplete="off">
+      <div class="map-options" id="map-results"></div>
+    </div>
+    <div id="map-favorites"></div>
+    <div class="map-clock"><select id="map-day" aria-label="День"><option value="0">Сьогодні</option><option value="1">Завтра</option></select>
+      <input type="range" id="map-minute" aria-label="Час за Києвом" min="0" max="1439" step="1">
+      <output id="map-hour"></output><button type="button" id="map-now">Зараз</button>
+    </div>
+    <div id="buildings" aria-label="Будинки Хмельницького"></div>
+    <div class="map-key"><span>Є</span><span>Немає</span><span>До 30 хв</span><span>Невідомо</span></div>
+    <p class="muted small">За графіком. Фактична наявність світла може відрізнятися.</p>
+    <div id="map-house" aria-live="polite"></div>
+  </dialog>
 
   <nav class="tabbar" aria-label="Розділи">
     <a href="#power" data-nav="power">

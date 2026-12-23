@@ -1,12 +1,13 @@
-import { LIVE_RELAY, SERVER_URL, TELEGRAM_BOT } from './config.js?v=14';
-import * as L from './logic.js?v=14';
-import { NewsFeed, NEWS_HOURS } from './news.js?v=14';
-import { parseSchedule } from './parser.js?v=14';
-import * as Push from './push.js?v=14';
-import { NEWS_GROUPS, SOURCES, telegramName } from './sources.js?v=14';
-import { LANG_NAMES, Translator } from './translate.js?v=14';
-import * as W from './weather.js?v=14';
-import { createTransport } from './transport.js?v=14';
+import { LIVE_RELAY, SERVER_URL, TELEGRAM_BOT } from './config.js?v=15';
+import * as L from './logic.js?v=15';
+import { NewsFeed, NEWS_HOURS } from './news.js?v=15';
+import { parseSchedule } from './parser.js?v=15';
+import * as Push from './push.js?v=15';
+import { NEWS_GROUPS, SOURCES, telegramName } from './sources.js?v=15';
+import { LANG_NAMES, Translator } from './translate.js?v=15';
+import * as W from './weather.js?v=15';
+import { createTransport } from './transport.js?v=15';
+import { setupPowerMap } from './power-map.js?v=15';
 
 const SOURCE_URL = 'https://hoe.com.ua/page/pogodinni-vidkljuchennja';
 const SAVED_URL = 'data/schedule.json';
@@ -1314,7 +1315,8 @@ function render() {
   renderAddressResult(); // кнопки «Обрати» залежать від уже обраних підчерг
 }
 
-const transit = createTransport({ server: SERVER_URL, store, esc, toast });
+const transit = createTransport({ store, esc, toast });
+setupPowerMap({ store, esc, api: addressApi, schedule: () => state.data });
 
 function showView(view) {
   state.view = VIEWS.includes(view) ? view : 'power';

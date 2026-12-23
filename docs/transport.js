@@ -1,6 +1,8 @@
 // Карта завантажується лише під час першого відкриття вкладки.
-import { kyivHM } from './logic.js?v=14';
-import { arrivals, linkStops, stopName } from './arrivals.js?v=14';
+import { kyivHM } from './logic.js?v=15';
+import { traffic, position, routeKey } from './motion.js?v=15';
+import { setupTrips } from './trip-ui.js?v=15';
+import { arrivals, linkStops, stopName } from './arrivals.js?v=15';
 
 const CITY = [49.422, 26.987];
 const MIN = 60_000;
@@ -10,7 +12,6 @@ const compare = new Intl.Collator('uk', { numeric: true, sensitivity: 'base' });
 const point = (x) => [x.lat, x.lon];
 const onMap = (x) => x && Number.isFinite(x.lat) && Number.isFinite(x.lon)
   && x.lat > 49.18 && x.lat < 49.65 && x.lon > 26.6 && x.lon < 27.5;
-const routeKey = (v) => `${v.type}:${v.route.toUpperCase()}`;
 const stopKey = (s) => `stop:${s.lat}:${s.lon}`;
 
 export function recentVehicles(rows, now) {
@@ -45,7 +46,7 @@ export function groupPins(rows, project) {
   return groups.map((g) => g.items);
 }
 
-export function createTransport({ server, store, esc, toast }) {
+export function createTransport({ store, esc, toast }) {
   const $ = (s) => document.querySelector(s);
   const search = $('#tr-search'), list = $('#tr-list'), reset = $('#tr-reset');
   const select = $('#tr-direction'), pathNote = $('#tr-path');
@@ -54,7 +55,13 @@ export function createTransport({ server, store, esc, toast }) {
   let direction, line, openStop, boardMinute, scheduleFailed = false, routeStops = [], extraStops = [];
   const saved = store.get('gpv.transport.favorites', []);
   const favorites = new Set(Array.isArray(saved) ? saved : []);
-  const base = document.querySelector('meta[name="transport-api"]')?.content ?? server.replace(/\/$/, '');
+  const base = document.querySelector('meta[name="transport-api"]')?.content ?? 'https://svitlo-transport.sitessssssss.workers.dev';
+  let motion, animation, planning=false;
+  const forecast = (d,i,at) => motion?.forecast(d,i,at);
+  function updateMovement() {
+    motion = traffic(vehicles,directions,shapes,Date.now(),store);
+    if (openStop) updateBoard();
+  }
   let active = false, mode = 'routes', onlyFavs = false, limit = PAGE, selected = '';
   let map, leaflet, ready, tiles, pins, stations, locationPin, user;
   let vehicles = [], stops = [], gpsFailed = false, stopsFailed = false;
@@ -62,6 +69,25 @@ export function createTransport({ server, store, esc, toast }) {
   const awake = () => active && !document.hidden;
   const label = (r) => `${typeName[r.type]} №${r.route}`;
   const message = (text) => { $('#tr-map-error').textContent = text; };
+  const trips = setupTrips({
+    esc,
+    context: () => ({map, directions, shapes, stops:stops.concat(extraStops), forecast}),
+    begin() {
+      planning=true;
+      selected='';
+      clearPath();
+      map.closePopup();
+      $('#view-transport').classList.add('planning');
+      stations.clearLayers(); pins.clearLayers();
+      lastPins=lastStops='';
+      render();
+    },
+    finish() {
+      planning=false;
+      $('#view-transport').classList.remove('planning');
+      render();
+    },
+  });
 
   async function initMap() {
     await import('./vendor/leaflet-1.9.4/leaflet.js');
@@ -87,6 +113,7 @@ export function createTransport({ server, store, esc, toast }) {
     pins = leaflet.layerGroup().addTo(map);
     map.on('zoomend', render);
     map.on('click popupopen', closeBoard);
+    map.on('click', e => {if(planning)trips.pick(e.latlng);});
     new ResizeObserver(() => { if (awake()) map.invalidateSize({ pan: false }); }).observe($('#tr-map'));
   }
 
@@ -111,10 +138,12 @@ export function createTransport({ server, store, esc, toast }) {
     const shown = mode === 'routes' ? new Set(searchRows.map((r) => r.id)) : null;
     const rows = live.filter((v) => selected ? routeKey(v) === selected : !shown || shown.has(routeKey(v)));
     const late = (v) => Date.now() - v.time >= 5 * MIN;
-    const key = JSON.stringify([map.getZoom(), rows, rows.map(late)]);
+    const key = JSON.stringify([map.getZoom(), rows, rows.map(late), motion?.tracks.size]);
     if (key === lastPins) return;
     lastPins = key;
     pins.clearLayers();
+    cancelAnimationFrame(animation);
+    const moving = [];
     for (const group of groupPins(rows, (p) => map.project(p))) {
       const v = group[0], multi = group.length > 1;
       const title = multi ? `Машин поруч — ${group.length}` : label(v);
@@ -123,16 +152,33 @@ export function createTransport({ server, store, esc, toast }) {
         iconSize: multi ? [30, 30] : [36, 26], html: `<b>${multi ? group.length : esc(v.route)}</b>`,
       });
       const pin = leaflet.marker(point(v), { icon, title }).addTo(pins);
+      const track = !multi && motion?.tracks.get(v);
+      if (track && Date.now()-v.time < 120000) {
+        pin.setLatLng(track.end.point);
+        if (!v.animated && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          moving.push([pin,track.line]);
+          Object.defineProperty(v,'animated',{ value:true });
+        }
+      }
       pin.getElement().setAttribute('aria-label', title);
       if (multi && map.getZoom() < map.getMaxZoom()) {
         pin.on('click', () => map.setView(point(v), Math.min(map.getZoom() + 2, map.getMaxZoom())));
       } else {
         pin.bindPopup(() => group.map((item) => {
+          const m = Date.now()-item.time < 120000 && motion?.tracks.get(item);
+          const next = m ? `<br>Наступна · ${esc(stopName(m.d.stops,m.next))}` : '';
           const speed = Number.isFinite(item.speed) ? ` · ${item.speed} км/год` : '';
-          return `<b>${esc(label(item))}</b><br>${esc(item.name)}<br>GPS о ${kyivHM(item.time)}${speed}${late(item) ? ' · із затримкою' : ''}`;
+          return `<b>${esc(label(item))}</b><br>${esc(m ? m.d.name : item.name)}${next}<br>GPS о ${kyivHM(item.time)}${speed}${late(item) ? ' · із затримкою' : ''}`;
         }).join('<hr>'), { maxHeight: 175, offset: [0, -12] });
       }
     }
+    const start = performance.now();
+    function tick(time) {
+      const f = Math.max(0, Math.min(1,(time-start)/1800));
+      for (const [pin,path] of moving) pin.setLatLng(position(path,f));
+      if (f<1 && awake()) animation=requestAnimationFrame(tick);
+    }
+    if (moving.length) tick(start);
   }
 
   function render() {
@@ -173,8 +219,10 @@ export function createTransport({ server, store, esc, toast }) {
     }).join('');
     if (lastList !== html) { list.innerHTML = html; lastList = html; }
     $('#tr-more').hidden = searchRows.length <= limit;
-    drawVehicles(live);
-    drawStops();
+    if(!planning) {
+      drawVehicles(live);
+      drawStops();
+    }
   }
 
   async function get(path, key, signal) {
@@ -194,6 +242,7 @@ export function createTransport({ server, store, esc, toast }) {
     if (manual) toast('Оновлюю транспорт…');
     const loadGPS = get('/transport', 'vehicles', controller.signal).then((rows) => {
       vehicles = rows;
+      updateMovement();
       gpsFailed = false;
     }).catch(() => { if (loading === controller) gpsFailed = true; });
     const loadStops = async () => {
@@ -235,7 +284,7 @@ export function createTransport({ server, store, esc, toast }) {
   async function loadSchedule(signal) {
     if (directions.length) return;
     const read = async file => {
-      const res = await fetch(`./data/transit-${file}.json?v=14`, { signal });
+      const res = await fetch(`./data/transit-${file}.json?v=15`, { signal });
       if (!res.ok) throw new Error(String(res.status));
       return res.json();
     };
@@ -250,6 +299,7 @@ export function createTransport({ server, store, esc, toast }) {
       pathNote.textContent = '';
       for (const d of directions) select.add(new Option(`${label(d)} · ${d.name}`, d.id));
       indexStops();
+      updateMovement();
     } catch {
       if (!awake()) return;
       scheduleFailed = true;
@@ -261,20 +311,29 @@ export function createTransport({ server, store, esc, toast }) {
   function updateBoard() {
     const now = Date.now(), board = timetable?.board(openStop);
     boardMinute = Math.floor(now / MIN);
-    const rows = arrivals(board?.services ?? [], now);
+    const services = board?.services ?? [];
+    const rows = arrivals(services, now);
+    for (const { direction:d,stop } of services) {
+      const at = forecast(d,d.stops.indexOf(stop),now);
+      if (!at) continue;
+      const i = rows.findIndex(r => r.direction===d);
+      if (i>=0 && rows[i].gps && rows[i].at<=at) continue;
+      rows[i<0 ? rows.length : i] = { direction:d, stop, at, gps:true, wait:Math.ceil((at-now)/MIN) };
+    }
+    rows.sort((a,b)=>a.at-b.at);
     if (direction) rows.sort((a, b) => Number(b.direction === direction) - Number(a.direction === direction));
     const hint = scheduleFailed ? 'Розклад недоступний.' : !directions.length ? 'Отримую розклад…'
       : !board ? 'Для цієї зупинки немає підтвердженого розкладу.'
         : !rows.length ? 'Рейсів на сьогодні й завтра немає.'
-          : `За розкладом · ${updated}${board.platforms.length > 1 ? '<br>Усі платформи поруч' : ''}`;
-    const html = rows.map(({ direction: d, wait, at, tomorrow }) => {
+          : `Розклад від ${updated}${board.platforms.length > 1 ? '<br>Усі платформи поруч' : ''}`;
+    const html = rows.map(({ direction: d, wait, at, tomorrow, gps }) => {
       const duration = wait < 60 ? `${wait} хв` : `${Math.floor(wait / 60)} год ${wait % 60} хв`;
       const time = tomorrow ? 'Завтра' : wait === 0 ? 'Зараз' : duration;
       const destination = esc(stopName(d.stops, d.stops.length - 1));
       return `<div class="tr-arrival"><button type="button" class="tr-badge tr-${d.type}" data-direction="${Number(d.id)}"
           aria-label="Показати на карті · ${esc(label(d))} → ${destination}">${esc(d.route)}</button>
         <span>${destination}
-        <small>${typeName[d.type]} · ${kyivHM(at)}</small></span><strong>${time}</strong></div>`;
+        <small>${typeName[d.type]} · ${kyivHM(at)}<br>${gps ? 'Прогноз GPS' : 'За розкладом'}</small></span><strong>${gps ? '≈ ' : ''}${time}</strong></div>`;
     }).join('');
     const oldScroll = panel.querySelector('.tr-departures')?.scrollTop || 0;
     $('#tr-times').innerHTML = `<div class="tr-board"><b>${esc(openStop.name)}</b><small>${hint}</small><div class="tr-departures">${html}</div></div>`;
@@ -475,6 +534,7 @@ export function createTransport({ server, store, esc, toast }) {
   };
 
   $('#tr-near').onclick = () => {
+    trips.close();
     if (!navigator.geolocation) { toast('Браузер не підтримує геолокацію'); return; }
     if (!map) { toast('Карта ще не готова'); return; }
     const button = $('#tr-near');

@@ -110,7 +110,6 @@ function advance(start, targets) {
 
 const coords = p => [+p.lat.toFixed(6), +p.lon.toFixed(6)];
 for (const d of directions) {
-  if (shapes[d.id]) continue;
   const platforms = stations.get(d.id);
   let states = [], indices = [];
   for (const [i, group] of platforms.entries()) {
@@ -124,15 +123,22 @@ for (const d of directions) {
     }
   }
   if (indices.length < 2) throw Error('Недостатньо точок ' + d.id);
-  const line = [], locations = {};
+  const line = [], locations = {}, indexes = {};
   let state = states.reduce((a, b) => a.cost < b.cost ? a : b);
   while (state) {
-    if (state.platform) locations[indices.pop()] = coords(state.platform);
+    if (state.platform) {
+      const i = indices.pop();
+      locations[i] = coords(state.platform);
+      indexes[i] = line.length;
+    }
     if (state.v !== state.prev?.v) line.push(coords(state.v));
     state = state.prev;
   }
   if (indices.length || line.length < 2) throw Error('Неповний шлях ' + d.id);
-  shapes[d.id] = { type: d.type, route: d.route, lines: [line.reverse()], locations };
+  for (const i in indexes) indexes[i] = line.length - 1 - indexes[i];
+  line.reverse();
+  shapes[d.id] = shapes[d.id]?.relation ? { ...shapes[d.id], trace: line, locations, indexes }
+    : { type: d.type, route: d.route, lines: [line], locations, indexes };
 }
 await writeFile(file('shapes'), JSON.stringify({
   source: original.source, updated: roads.osm3s.timestamp_osm_base, stopsSource: 'https://khmtrans.pp.ua/',
