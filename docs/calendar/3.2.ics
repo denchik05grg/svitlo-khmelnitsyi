@@ -7,4 +7,21 @@ X-WR-CALNAME:Відключення світла · підчерга 3.2
 X-WR-TIMEZONE:Europe/Kyiv
 REFRESH-INTERVAL;VALUE=DURATION:PT1H
 X-PUBLISHED-TTL:PT1H
+BEGIN:VEVENT
+UID:3.2-20261228T1600@gpv-khmelnytskyi
+DTSTAMP:20261227T195902Z
+DTSTART:20261228T140000Z
+DTEND:20261228T170000Z
+SUMMARY:🔴 Без світла (підчерга 3.2)
+DESCRIPTION:Графік погодинних відключень\, під
+ черга 3.2. Джерело: https://hoe.com.ua/page/pogodinni-vidkljuc
+ hennja
+TRANSP:TRANSPARENT
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:Через 30 хв відключення світла (під
+ черга 3.2)
+TRIGGER:-PT30M
+END:VALARM
+END:VEVENT
 END:VCALENDAR
