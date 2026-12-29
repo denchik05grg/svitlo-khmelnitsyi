@@ -9,9 +9,26 @@ REFRESH-INTERVAL;VALUE=DURATION:PT1H
 X-PUBLISHED-TTL:PT1H
 BEGIN:VEVENT
 UID:3.1-20261229T1400@gpv-khmelnytskyi
-DTSTAMP:20261229T125819Z
+DTSTAMP:20261229T204238Z
 DTSTART:20261229T120000Z
 DTEND:20261229T150000Z
+SUMMARY:🔴 Без світла (підчерга 3.1)
+DESCRIPTION:Графік погодинних відключень\, під
+ черга 3.1. Джерело: https://hoe.com.ua/page/pogodinni-vidkljuc
+ hennja
+TRANSP:TRANSPARENT
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:Через 30 хв відключення світла (під
+ черга 3.1)
+TRIGGER:-PT30M
+END:VALARM
+END:VEVENT
+BEGIN:VEVENT
+UID:3.1-20261230T1900@gpv-khmelnytskyi
+DTSTAMP:20261229T204238Z
+DTSTART:20261230T170000Z
+DTEND:20261230T200000Z
 SUMMARY:🔴 Без світла (підчерга 3.1)
 DESCRIPTION:Графік погодинних відключень\, під
  черга 3.1. Джерело: https://hoe.com.ua/page/pogodinni-vidkljuc
